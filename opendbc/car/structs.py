@@ -196,6 +196,10 @@ class CarStateSP:
   # FORK(BRAKE-LAMP-RELAY): the BLR-v1 brake-lamp board, diagnostics only (opendbc/sunnypilot/car/honda/carstate_ext.py
   # _update_blr). Same lockstep rule as above: cereal/custom.capnp CarStateSP.brakeLampRelay @6.
   brakeLampRelay: 'CarStateSP.BrakeLampRelay' = field(default_factory=lambda: CarStateSP.BrakeLampRelay())
+  # FORK(HONDA_ACCORD_9G_AU) push20: the driver's VSA OFF switch, confirmed (opendbc/sunnypilot/car/honda/vsa_switch.py):
+  # ESP_DISABLED rose while the SCM's VSA button was held, with no VSA fault indication. False on every other car, and
+  # whenever ESP_DISABLED is set for any other reason. Same lockstep rule: cereal/custom.capnp CarStateSP.vsaOffSwitch @7.
+  vsaOffSwitch: bool = auto_field()
 
   @auto_dataclass
   class SpeedLimitNow:
