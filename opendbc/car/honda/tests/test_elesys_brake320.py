@@ -22,6 +22,10 @@ CarController and (for the panda's side) the real safety code:
     start-up window; on the real frames of the 10-01 incident it latches, on a clean start and comma route 69 it does
     not; latched mid-brake it walks down to 255 through the release limiter; latched from the start every frame is the
     255 controller's;
+  * push20: the driver's confirmed VSA OFF switch (carStateSP.vsaOffSwitch) does not latch - it holds 255 while VSA is
+    off, walking down through the limiter like a latch, and gives 320 back when VSA is on; with the switch a fault still
+    latches, and an unconfirmed espDisabled latches as before (the real frames of routes 06 and 191 are in
+    opendbc/sunnypilot/car/honda/test_vsa_switch.py);
   * the telemetry (customReserved14's numbers and the hondabrake line);
   * every other Honda: no brake320, and compute_gas_brake() unchanged.
 """
@@ -84,10 +88,11 @@ def _cc(accel, pitch=0.0, long_active=True, state=LCS.pid):
   return cc.as_reader()
 
 
-def _run(cc_obj, v_kph, accels, pitch=0.0, cs=None, gain=None, latch_at=None, states=None, a_ego=None):
+def _run(cc_obj, v_kph, accels, pitch=0.0, cs=None, gain=None, latch_at=None, states=None, a_ego=None, hold=None):
   """Drive cc_obj at a steady speed, one request per 100 Hz frame. gain pins the learned brake gain; latch_at latches
-  the CarState's VSA fallback on that frame; a_ego(request) is the car's answer (default: exactly the request). Returns
-  (frame, brake_last, COMPUTER_BRAKE, the 0x1FA payload) per send."""
+  the CarState's VSA fallback on that frame; hold (a range of frames) is push20's VSA OFF switch hold on those frames;
+  a_ego(request) is the car's answer (default: exactly the request). Returns (frame, brake_last, COMPUTER_BRAKE, the
+  0x1FA payload) per send."""
   cs = cs or _CS()
   cs.out.vEgo = cs.out.vEgoRaw = v_kph / 3.6
   if gain is not None:
@@ -96,6 +101,8 @@ def _run(cc_obj, v_kph, accels, pitch=0.0, cs=None, gain=None, latch_at=None, st
   for i, a in enumerate(accels):
     if latch_at is not None and i == latch_at:
       cs.brake320_fallback.reason = "vsaFault"
+    if hold is not None:
+      cs.brake320_fallback.hold = "vsaOffSwitch" if i in hold else ""
     cs.out.aEgo = (float(a) if a_ego is None else float(a_ego(a))) if math.isfinite(a) else 0.0
     st = states[i] if states is not None else LCS.pid
     _, sends = cc_obj.update(_cc(a, pitch, state=st), structs_CC_SP(), cs, i * int(1e7))
@@ -254,6 +261,26 @@ class TestCarSideNeverExceedsPanda(unittest.TestCase):
       else:
         self.assertEqual(after[0], 255, "no limiter: at once, as every release without the tuner")
       self.assertTrue(all(c == 255 for c in after[3:]), f"tuner {tuner}: back above the old ceiling")
+
+  def test_a_vsa_off_switch_hold_mid_brake_walks_down_and_gives_320_back(self):
+    # push20: the driver's confirmed VSA OFF switch holds 255 while VSA is off - entered mid-brake it walks down exactly
+    # as a latch does (320 -> 288 -> 256 -> 255 with the tuner, at once without) - and once VSA is on the ceiling is 320
+    # again: the same hard request reaches 320 once more. Never above panda's 320.
+    for tuner in (False, True):
+      cc_obj = _elesys_long_controller(tuner)
+      frames = _run(cc_obj, 80, [-4.0] * 900, gain=1.6, hold=range(250, 500))
+      before = [f[2] for f in frames if f[0] < 250]
+      held = [f[2] for f in frames if 250 <= f[0] < 500]
+      after = [f[2] for f in frames if f[0] >= 500]
+      self.assertEqual(before[-1], 320)
+      if tuner:
+        self.assertEqual(held[:3], [288, 256, 255], "the limiter's walk, as for a latch")
+      else:
+        self.assertEqual(held[0], 255)
+      self.assertTrue(all(c == 255 for c in held[3:]), f"tuner {tuner}")
+      self.assertEqual(max(after), 320, f"tuner {tuner}: 320 is back once VSA is on")
+      self.assertLessEqual(max(f[2] for f in frames), 320)
+      self.assertEqual((cc_obj.brake320.counts, cc_obj.brake320.fallback_reason, cc_obj.brake320.hold), (320, "", ""))
 
 
 class TestBrake320Law(unittest.TestCase):
@@ -613,6 +640,64 @@ class TestBrake320Fallback(unittest.TestCase):
     with _quiet():
       self.assertEqual(fb.update(False, False, True, False, settled=False), "vsaFault")
 
+  def test_a_confirmed_vsa_off_switch_holds_and_never_latches(self):
+    # push20: espDisabled with vsa_off_switch is no hit - hold "vsaOffSwitch" while it lasts, "" again after, reason ""
+    fb = Brake320Fallback()
+    with _quiet():
+      for _ in range(10):
+        self.assertEqual(fb.update(False, False, False, False, settled=True), "")
+      for _ in range(2000):
+        self.assertEqual(fb.update(False, True, False, False, settled=True, vsa_off_switch=True), "")
+        self.assertEqual(fb.hold, "vsaOffSwitch")
+      for _ in range(100):
+        self.assertEqual(fb.update(False, False, False, False, settled=True), "")
+        self.assertEqual(fb.hold, "")
+      # again, a second press
+      self.assertEqual(fb.update(False, True, False, False, settled=True, vsa_off_switch=True), "")
+      self.assertEqual(fb.hold, "vsaOffSwitch")
+    self.assertEqual(fb.latched_frame, 0)
+
+  def test_the_switch_never_masks_a_fault(self):
+    names = ("acc_faulted", "vsa_fault", "vsa_stored_fault", "monitor_error")
+    want = {"acc_faulted": "accFaulted", "vsa_fault": "vsaFault", "vsa_stored_fault": "vsaStoredFault",
+            "monitor_error": "vsaMonitorError"}
+    for name in names:
+      fb = Brake320Fallback()
+      kw = dict.fromkeys(names, False)
+      with _quiet():
+        for _ in range(50):
+          fb.update(settled=True, esp_disabled=True, vsa_off_switch=True, **kw)
+        self.assertEqual(fb.hold, "vsaOffSwitch")
+        kw[name] = True
+        self.assertEqual(fb.update(settled=True, esp_disabled=True, vsa_off_switch=True, **kw), want[name])
+        self.assertEqual(fb.hold, "", "a latch, not a hold")
+        kw[name] = False
+        self.assertEqual(fb.update(settled=True, esp_disabled=False, **kw), want[name], "latched for the drive")
+    # vsa_switch.py drops the switch on a fault: with ESP_DISABLED still set that frame is espDisabled's latch as before
+    fb = Brake320Fallback()
+    with _quiet():
+      fb.update(False, True, False, False, settled=True, vsa_off_switch=True)
+      self.assertEqual(fb.update(False, True, True, False, settled=True, vsa_off_switch=False), "vsaFault+espDisabled")
+
+  def test_unconfirmed_esp_disabled_latches_exactly_as_push19(self):
+    for kw in ({}, {"vsa_off_switch": False}):
+      fb = Brake320Fallback()
+      with _quiet():
+        self.assertEqual(fb.update(False, True, False, False, settled=False, **kw), "")
+        self.assertEqual(fb.update(False, True, False, False, settled=True, **kw), "espDisabled")
+      self.assertEqual((fb.latched_frame, fb.hold), (2, ""))
+
+  def test_the_hold_log_lines(self):
+    fb = Brake320Fallback()
+    with mock.patch.object(bc.carlog, "error") as err:
+      for _ in range(300):
+        fb.update(False, True, False, False, settled=True, vsa_off_switch=True)
+      for _ in range(300):
+        fb.update(False, False, False, False, settled=True)
+    self.assertEqual(err.call_count, 2)
+    self.assertIn("hondabrake hold=vsaOffSwitch frame=1: brake ceiling 320 -> 255", err.call_args_list[0][0][0])
+    self.assertIn("hondabrake hold released frame=301: brake ceiling back to 320", err.call_args_list[1][0][0])
+
   def test_one_error_line(self):
     fb = Brake320Fallback()
     with mock.patch.object(bc.carlog, "error") as err:
@@ -688,8 +773,9 @@ class TestBrake320Fallback(unittest.TestCase):
     self.assertFalse(any(r[1] for r in rows))
 
   def test_esp_disabled_after_the_window_latches(self):
-    # the VSA OFF lamp (driver's switch, or the VSA's own fault) after start-up: 10f's frames with ESP_DISABLED set
-    # from 5.5 s after the VSA's first frame
+    # the VSA OFF lamp after start-up with no confirmed switch (this fixture carries no 0x1A6 at all, so no VSA button
+    # can be seen): 10f's frames with ESP_DISABLED set from 5.5 s after the VSA's first frame. On record only the
+    # driver's switch has set ESP_DISABLED after start-up; no VSA fault did (push20: vsa_switch.py)
     from opendbc.sunnypilot.car.honda import test_vsa_fault as V
     from opendbc.can import CANPacker
     from opendbc.car import Bus
@@ -751,6 +837,15 @@ class TestBrake320Telemetry(unittest.TestCase):
     self.assertEqual(st, {"allowedCounts": 320, "ceilingCounts": 320, "vsaFallback": False, "vsaFallbackReason": "",
                           "vsaFallbackFrame": 0, "maxCountsLastSecond": 0, "sendsAbove255LastSecond": 0,
                           "maxCountsDrive": 0, "sendsAbove255Drive": 0})
+    # push20: the switch's hold - 255, but no fallback
+    ci.CS.brake320_fallback.hold = "vsaOffSwitch"
+    ci.CC.brake320.update(ci.CS)
+    st = brake320_status(ci)
+    self.assertEqual((st["ceilingCounts"], st["vsaFallback"], st["vsaFallbackReason"], st["vsaFallbackFrame"]),
+                     (255, False, "", 0))
+    ci.CS.brake320_fallback.hold = ""
+    ci.CC.brake320.update(ci.CS)
+    self.assertEqual(brake320_status(ci)["ceilingCounts"], 320)
     ci.CS.brake320_fallback.reason, ci.CS.brake320_fallback.latched_frame = "espDisabled", 812
     st = brake320_status(ci)
     self.assertEqual((st["ceilingCounts"], st["vsaFallback"], st["vsaFallbackReason"], st["vsaFallbackFrame"]),
