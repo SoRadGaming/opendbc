@@ -68,6 +68,7 @@ BO_ 420 VSA_STATUS: 8 VSA
  SG_ VSA_FAULT_STORED_B4_0 : 32|1@0+ (1,0) [0|1] "" EON
  SG_ VSA_FAULT_LAMP_B4_1 : 33|1@0+ (1,0) [0|1] "" XXX
  SG_ VSA_FAULT_LAMP_B6_0 : 48|1@0+ (1,0) [0|1] "" EON
+ SG_ VSA_MODE_PULSE_B4_3 : 35|1@0+ (1,0) [0|1] "" XXX
 
 BO_ 427 STEER_MOTOR_TORQUE: 3 EPS
  SG_ CONFIG_VALID : 7|1@0+ (1,0) [0|1] "" EON
@@ -227,6 +228,7 @@ CM_ SG_ 420 VSA_FAULT_LAMP_B3_7 "FORK(HONDA_ACCORD_9G_AU), PROVISIONAL: see VSA_
 CM_ SG_ 420 VSA_FAULT_STORED_B4_0 "FORK(HONDA_ACCORD_9G_AU), PROVISIONAL: set only on a stored-fault start (byte 4 = 0x01 from the second frame, 0x03 after the bulb check), never on a live onset or in a bulb check; cleared with the stored fault (route 113 t=36.877). Read by vsa_fault.py from the first frame";
 CM_ SG_ 420 VSA_FAULT_LAMP_B4_1 "FORK(HONDA_ACCORD_9G_AU), PROVISIONAL: on in the fault state, and with VSA_FAULT_LAMP_B3_5 in another lamp state where braking worked. NOT read";
 CM_ SG_ 420 VSA_FAULT_LAMP_B6_0 "FORK(HONDA_ACCORD_9G_AU), PROVISIONAL: see VSA_FAULT_LAMP_B3_3";
+CM_ SG_ 420 VSA_MODE_PULSE_B4_3 "FORK(HONDA_ACCORD_9G_AU) push20, PROVISIONAL: a ~100 ms pulse starting ~20 ms before each ESP_DISABLED change by the driver's VSA OFF switch (routes 06 and 191, both directions). Logged by vsa_switch.py, not required by its rule";
 CM_ SG_ 490 VSA_FAULT_INERTIAL_INVALID "FORK(HONDA_ACCORD_9G_AU), PROVISIONAL: the VSA marks its own acceleration data invalid (and zeroes it) in the live-onset frame, and throughout a stored fault from the second frame after key-on. Read by vsa_fault.py, as a live fault only with BRAKE_ERROR";
 CM_ SG_ 773 PASS_AIRBAG_ON "Might just be indicator light";
 CM_ SG_ 773 PASS_AIRBAG_OFF "Might just be indicator light";

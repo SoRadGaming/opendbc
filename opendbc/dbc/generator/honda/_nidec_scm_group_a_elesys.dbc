@@ -1,4 +1,4 @@
-CM_ "Nidec SCM group A (copy of _nidec_scm_group_a.dbc) plus the fuel and odometer signals reverse-engineered on HONDA_ACCORD_9G_AU. Kept as a separate fragment because those three signals have only been verified on this car; the shared file stays exactly what every other Nidec car has been driven on.";
+CM_ "Nidec SCM group A (copy of _nidec_scm_group_a.dbc) plus the fuel and odometer signals reverse-engineered on HONDA_ACCORD_9G_AU, and its VSA OFF button (push20). Kept as a separate fragment because those signals have only been verified on this car; the shared file stays exactly what every other Nidec car has been driven on.";
 
 BO_ 660 SCM_FEEDBACK: 8 SCM
  SG_ RIGHT_BLINKER : 6|1@0+ (1,0) [0|1] "" EON
@@ -21,12 +21,14 @@ BO_ 422 SCM_BUTTONS: 8 SCM
  SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" EON
  SG_ DRIVERS_DOOR_OPEN : 63|1@0+ (1,0) [0|1] "" EON
  SG_ CMBS_BUTTON : 11|2@0+ (1,0) [0|3] "" EON
+ SG_ VSA_TOGGLE : 4|1@0+ (1,0) [0|1] "" EON
 
 VAL_ 422 CRUISE_BUTTONS 7 "tbd" 6 "tbd" 5 "tbd" 4 "accel_res" 3 "decel_set" 2 "cancel" 1 "main" 0 "none" ;
 VAL_ 422 LIGHTS_SETTING 3 "high_beam" 2 "low_beam" 1 "position" 0 "no_lights" ;
 VAL_ 422 CRUISE_SETTING 3 "distance_adj" 2 "tbd" 1 "lkas_button" 0 "none" ;
 VAL_ 422 CMBS_BUTTON 3 "button_press" 2 "far_distance" 1 "near_distance" 0 "normal" ;
 CM_ SG_ 422 CMBS_BUTTON "FCW/CMBS proximity-warning distance selector: 0 normal, 1 near, 2 far; 3 = physical button press";
+CM_ SG_ 422 VSA_TOGGLE "FORK(HONDA_ACCORD_9G_AU) push20: the VSA OFF button, high only while it is held (the VSA acts on a ~0.5 s long press and toggles ESP_DISABLED, 0x1A4 b3.4). Routes 06 and 191: all four edges came 0.530-0.532 s into the hold. Read by opendbc/sunnypilot/car/honda/vsa_switch.py to tell the driver's switch from a VSA fault. hondacan.create_scm_buttons_no_cruise() forces it to 0 on the stand-down frame to the radar, which is therefore byte-identical to push19's (before this signal was defined the copy left bit 4 at 0)";
 
 CM_ SG_ 422 FUEL_LEVEL "Fuel remaining, as the meter has already filtered it. Found from 38 routes over two months
 (Jul-Sep 2026): the per-route median falls monotonically between refuels and jumps at each refuel, at about

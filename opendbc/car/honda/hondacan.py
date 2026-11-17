@@ -225,6 +225,9 @@ def create_scm_buttons_no_cruise(packer, bus, scm_buttons):
   values = {s: scm_buttons[s] for s in scm_buttons if s not in ("CHECKSUM", "COUNTER")}
   values["MAIN_ON"] = 0        # master ACC switch off -> stock ACC stands down
   values["CRUISE_BUTTONS"] = 0  # neutralize any in-flight cruise button
+  # FORK(HONDA_ACCORD_9G_AU) push20: the VSA OFF button (bit 4) was not in the DBC before push20, so the copy above left
+  # it 0 on this frame; it is kept 0 so the radar's 0x1A6 stays byte-identical to push19's (owner decision 2026-11-18).
+  values["VSA_TOGGLE"] = 0
   return packer.make_can_msg("SCM_BUTTONS", bus, values)
 
 
