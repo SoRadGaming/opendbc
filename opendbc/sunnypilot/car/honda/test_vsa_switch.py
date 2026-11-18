@@ -187,6 +187,34 @@ class TestTheRule(unittest.TestCase):
     i = s.press(edge_after=53, hold=85)
     self.assertTrue(edge_value(s, i))
 
+  def test_the_guard_is_exactly_these_bits(self):
+    # push20 review (mutants M18, M19): the cases below loop over the module's own tuples, so dropping a bit from them
+    # passed every test. The guard is pinned here by name - the DBC signals of the fault bits on record (vsa_fault.py)
+    self.assertEqual(FAULT_FROM_FIRST_FRAME, ("VSA_FAULT_LIVE_B2_2", "VSA_FAULT_LIVE_B2_3", "VSA_FAULT_LAMP_B3_3",
+                                              "VSA_FAULT_LAMP_B6_0", "VSA_FAULT_STORED_B4_0"))
+    self.assertEqual(FAULT_AFTER_STARTUP, ("VSA_FAULT_LAMP_B3_5", "VSA_FAULT_LAMP_B3_6", "VSA_FAULT_LAMP_B3_7",
+                                           "VSA_FAULT_LAMP_B4_1"))
+    self.assertEqual(INERTIAL_INVALID, "VSA_FAULT_INERTIAL_INVALID")
+    # and each one, named here, blocks a perfect press at the edge (the start-up-only ones after the window)
+    for name in ("VSA_FAULT_LIVE_B2_2", "VSA_FAULT_LIVE_B2_3", "VSA_FAULT_LAMP_B3_3", "VSA_FAULT_LAMP_B6_0",
+                 "VSA_FAULT_STORED_B4_0", "VSA_FAULT_LAMP_B3_5", "VSA_FAULT_LAMP_B3_6", "VSA_FAULT_LAMP_B3_7",
+                 "VSA_FAULT_LAMP_B4_1", "VSA_FAULT_INERTIAL_INVALID"):
+      s = Sim().settle()
+      s.btn = 1
+      s.step(52)
+      if name == "VSA_FAULT_INERTIAL_INVALID":
+        s.dyn_bits = {name: 1}
+      else:
+        s.vsa_bits = {name: 1}
+      i = s.press(edge_after=1, hold=30)
+      self.assertFalse(edge_value(s, i), name)
+      self.assertIn(name, s.m.fault_seen, name)
+    # every name is a real signal of the message it is read from (a typo would never be on)
+    cp = CANParser(ELESYS_DBC, [("VSA_STATUS", 50), ("VEHICLE_DYNAMICS", 50)], 0)
+    for name in FAULT_FROM_FIRST_FRAME + FAULT_AFTER_STARTUP:
+      self.assertIn(name, cp.vl["VSA_STATUS"])
+    self.assertIn(INERTIAL_INVALID, cp.vl["VEHICLE_DYNAMICS"])
+
   def test_a_fault_at_or_before_the_edge(self):
     cases = [("bit", b) for b in FAULT_FROM_FIRST_FRAME + FAULT_AFTER_STARTUP] + [("dyn", INERTIAL_INVALID)] + \
             [("flag", f) for f in ("acc_faulted", "vsa_fault", "vsa_stored_fault", "monitor_error")]

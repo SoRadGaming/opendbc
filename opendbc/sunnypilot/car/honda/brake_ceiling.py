@@ -71,7 +71,12 @@ WHAT CHANGES, AND WHAT DOES NOT
              does not latch. It HOLDS the ceiling at 255 while VSA is off (Brake320Fallback.hold) and lets it back to 320
              when VSA is on again; the walk-down into the hold is the latch's (wire_ceiling()). An unconfirmed
              espDisabled, and every other signal, latches exactly as before; a fault during the hold drops the switch to
-             unconfirmed, and with ESP_DISABLED still set that latches too.
+             unconfirmed, and with ESP_DISABLED still set that latches too. The hold ends only when ESP_DISABLED reads
+             clear: a flag that drops with VSA still off and no latch (a 0x1A4 silence restarts the start-up window, so
+             espDisabled does not count for 5 s) keeps 255, and espDisabled latches once the window is over. And 320
+             comes back only to a request that has to earn it again: a hold that ends mid-brake above 255 keeps 255 until
+             the request is back at the old ceiling's (ElesysBrakeCeiling.post_hold), so the ceiling never steps up
+             65 counts in one send.
   telemetry  customReserved14 (card, 1 Hz and on change): the ceiling, the fallback and why, the highest count sent in the
              last second and in the drive; and a `hondabrake` logMessage line for any second that sent above 255.
   AEB        panda's forwarding is upstream's: the radar's 0x1FA (CMBS) while its FCW is up and its brake is >= openpilot's.
@@ -170,7 +175,9 @@ class Brake320Fallback:
   vsaFault and vsaStoredFault already handle the start-up themselves (vsa_fault.py).
 
   push20: with `vsa_off_switch` (carStateSP.vsaOffSwitch) espDisabled is no hit; `hold` is then "vsaOffSwitch" and the
-  CarController's ceiling is 255 until it is "" again (VSA back on). Never a latch: `reason` stays ""."""
+  CarController's ceiling is 255 until it is "" again. Never a latch: `reason` stays "". The hold ends when ESP_DISABLED
+  reads clear (VSA back on), not when the flag drops with ESP_DISABLED still set: then espDisabled latches once the
+  start-up window allows it, and until then (a VSA silence restarts the window) the hold keeps 255."""
 
   def __init__(self):
     self.reason = ""            # "" until latched: the signals that latched it, '+'-joined
@@ -187,15 +194,17 @@ class Brake320Fallback:
         return self.reason
       ok = bool(settled)
       switch = bool(vsa_off_switch)
+      esp = bool(esp_disabled)
       hits = [name for name, on in (("vsaFault", bool(vsa_fault)), ("vsaStoredFault", bool(vsa_stored_fault)),
                                     ("accFaulted", ok and bool(acc_faulted)),
-                                    ("espDisabled", ok and bool(esp_disabled) and not switch),
+                                    ("espDisabled", ok and esp and not switch),
                                     ("vsaMonitorError", bool(monitor_error))) if on]
       if hits:
         self.hold = ""
         self._latch("+".join(hits))
       else:
-        self._set_hold("vsaOffSwitch" if switch else "")
+        # a hold ends with VSA back on: the flag gone with ESP_DISABLED still set and no latch yet keeps it
+        self._set_hold("vsaOffSwitch" if (switch or (self.hold and esp)) else "")
     except Exception:
       self.hold = ""
       if not self.reason:
@@ -234,6 +243,8 @@ class ElesysBrakeCeiling:
     self.allowed = panda_max_brake(CP)
     self.counts = self.allowed          # BRAKE_MAX_255 from the frame the fallback latched, and while it holds
     self.hold = ""                      # push20: the CarState fallback's hold this frame ("vsaOffSwitch" or "")
+    self.post_hold = False              # push20: a hold ended mid-brake above 255 - 255 until the request no longer earns it
+    self._held = False                  # the last frame held (or waited after a hold)
     self.req_frac = 0.0                 # this frame's request_fraction()
     self.fallback_reason = ""
     self.fallback_frame = 0             # the CarState frame it latched on
@@ -268,24 +279,30 @@ class ElesysBrakeCeiling:
         self.fallback_reason = reason
         self.fallback_frame = int(getattr(fb, "latched_frame", 0) or 0)
         self.counts = BRAKE_MAX_255
-      # push20: the switch's hold - 255 while VSA is off, the allowed ceiling again once it is back on
+      # push20: the switch's hold - 255 while VSA is off, the allowed ceiling again once it is back on. Not mid-brake:
+      # a request that earned more than 255 when the hold ended (self.req_frac is the last frame's: set_request() runs
+      # after this) keeps 255 until it no longer does, so 320 comes back to a request that earns it again, from 255 up
+      # through earned_ceiling(), never in one 65-count step
       self.hold = "" if self.fallback_reason else str(getattr(fb, "hold", "") or "")
+      self.post_hold = bool(not self.fallback_reason and not self.hold and self._held and self.req_frac > EARN_START_FRAC)
+      self._held = bool(self.hold) or self.post_hold
       if not self.fallback_reason:
-        self.counts = BRAKE_MAX_255 if self.hold else self.allowed
+        self.counts = BRAKE_MAX_255 if self._held else self.allowed
     except Exception:
       if not self.fallback_reason:
         self.fallback_reason = "error"
       self.hold = ""
+      self.post_hold = self._held = False
       self.counts = BRAKE_MAX_255
 
   def earned_counts(self) -> int:
     return earned_ceiling(self.req_frac, self.counts)
 
   def wire_ceiling(self, last_sent) -> int:
-    """The most this send may put on the wire: this frame's ceiling (320, or 255 once the fallback has latched or while
-    it holds), but after a fallback latched (or a hold began) mid-brake no lower than the last send less RELEASE_STEP, so the CarController's release
-    limiter walks the command down as it walks any release (320 -> 288 -> 256 -> 255) instead of cutting 65
-    counts in one send; never above `allowed`. It only lets the limiter's own output through - the brake law's command
+    """The most this send may put on the wire: this frame's ceiling (320, or 255 once the fallback has latched, while
+    it holds and, mid-brake, after it - post_hold), but after a fallback latched (or a hold began) mid-brake no lower
+    than the last send less RELEASE_STEP, so the CarController's release limiter walks the command down as it walks
+    any release (320 -> 288 -> 256 -> 255) instead of cutting 65 counts in one send; never above `allowed`. It only lets the limiter's own output through - the brake law's command
     is already within earned_counts() - so without the limiter (the tuner off, a pedal, longitudinal off) the command
     is at 255 at once, as every release there is immediate. Never raises: unreadable is this frame's ceiling."""
     try:
@@ -346,6 +363,7 @@ def brake320_status(CI) -> dict | None:
     reason = (ceil.fallback_reason if ceil is not None else "") or str(getattr(fb, "reason", "") or "")
     frame = (ceil.fallback_frame if ceil is not None and ceil.fallback_reason else 0) or int(getattr(fb, "latched_frame", 0) or 0)
     held = (ceil.hold if ceil is not None else "") or str(getattr(fb, "hold", "") or "")   # push20: the switch's hold
+    held = held or (ceil is not None and bool(getattr(ceil, "post_hold", False)))   # and the wait after it, mid-brake
     return {
       "allowedCounts": int(allowed),
       "ceilingCounts": int(BRAKE_MAX_255 if (reason or held) else allowed),

@@ -178,8 +178,9 @@ the 2026-09 merge.
   switch told apart from a VSA fault - `carStateSP.vsaOffSwitch` from an ESP_DISABLED (0x1A4 b3.4) rising edge, after the
   start-up window, with the SCM's `VSA_TOGGLE` (0x1A6 b0.4, new in `_nidec_scm_group_a_elesys.dbc`) held 0.25-1.5 s at
   it and no fault indication this drive, until ESP_DISABLED clears. brake320 holds 255 while it is set instead of
-  latching (`Brake320Fallback.hold`), and `hondacan.create_scm_buttons_no_cruise()` zeroes `VSA_TOGGLE` so the radar's
-  stand-down 0x1A6 stays byte-identical. Tests: `test_vsa_switch.py` with `fixtures/vsa_switch_frames.json.gz` (routes
+  latching (`Brake320Fallback.hold`, until ESP_DISABLED reads clear; a hold ending under a request that earns more than
+  255 keeps 255 until it no longer does, `ElesysBrakeCeiling.post_hold`), and `hondacan.create_scm_buttons_no_cruise()`
+  zeroes `VSA_TOGGLE` so the radar's stand-down 0x1A6 stays byte-identical. Tests: `test_vsa_switch.py` with `fixtures/vsa_switch_frames.json.gz` (routes
   06 and 191, and push19's own stand-down output). sunnypilot `docs/fork/VSA-OFF-SWITCH.md`.
 * `opendbc/car/honda/fingerprints.py` (0): FW versions for fwdRadar and srs.
 * `opendbc/car/honda/radar_interface.py` (0): Elesys radar parser and fault states. Since 2026-10-24 the Elesys track
@@ -388,7 +389,7 @@ python -m unittest opendbc.car.honda.tests.test_elesys_stock_acc                
 python -m unittest opendbc.car.honda.tests.test_elesys_radar                              # 11 tests: the radar's REL_SPEED scale and track slots
 python -m unittest opendbc.sunnypilot.car.honda.test_shadow_learn                          # 21 tests: the shadow learners
 python -m unittest opendbc.sunnypilot.car.honda.test_vsa_fault                             # 33 tests: the VSA's own fault
-python -m unittest opendbc.sunnypilot.car.honda.test_vsa_switch                            # 23 tests: the driver's VSA OFF switch (push20)
+python -m unittest opendbc.sunnypilot.car.honda.test_vsa_switch                            # 24 tests: the driver's VSA OFF switch (push20)
 python -m unittest opendbc.sunnypilot.car.honda.test_blr                                   # 15 tests: the brake-lamp board's telemetry
 python -m unittest opendbc.safety.tests.test_honda                                          # builds libsafety; 1091 run, OK (skipped=73) (2026-10-05, stock ACC mode + batch 2)
 python -m unittest opendbc.car.tests.test_car_interfaces -k HONDA_ACCORD_9G_AU

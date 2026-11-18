@@ -23,8 +23,9 @@ CarController and (for the panda's side) the real safety code:
     not; latched mid-brake it walks down to 255 through the release limiter; latched from the start every frame is the
     255 controller's;
   * push20: the driver's confirmed VSA OFF switch (carStateSP.vsaOffSwitch) does not latch - it holds 255 while VSA is
-    off, walking down through the limiter like a latch, and gives 320 back when VSA is on; with the switch a fault still
-    latches, and an unconfirmed espDisabled latches as before (the real frames of routes 06 and 191 are in
+    off, walking down through the limiter like a latch, and gives 320 back when VSA is on (ESP_DISABLED clear, not the
+    flag gone), to a request that earns it again (no step up mid-brake); with the switch a fault still latches, and an
+    unconfirmed espDisabled latches as before (the real frames of routes 06 and 191 are in
     opendbc/sunnypilot/car/honda/test_vsa_switch.py);
   * the telemetry (customReserved14's numbers and the hondabrake line);
   * every other Honda: no brake320, and compute_gas_brake() unchanged.
@@ -264,23 +265,42 @@ class TestCarSideNeverExceedsPanda(unittest.TestCase):
 
   def test_a_vsa_off_switch_hold_mid_brake_walks_down_and_gives_320_back(self):
     # push20: the driver's confirmed VSA OFF switch holds 255 while VSA is off - entered mid-brake it walks down exactly
-    # as a latch does (320 -> 288 -> 256 -> 255 with the tuner, at once without) - and once VSA is on the ceiling is 320
-    # again: the same hard request reaches 320 once more. Never above panda's 320.
+    # as a latch does (320 -> 288 -> 256 -> 255 with the tuner, at once without). Once VSA is on, 320 comes back to a
+    # request that earns it again: the hard request still going when the hold ends stays at 255 (no 65-count step up in
+    # one send - push20 review), an easing below the old ceiling's request re-arms it, and the same hard request then
+    # reaches 320 once more. Never above panda's 320.
     for tuner in (False, True):
       cc_obj = _elesys_long_controller(tuner)
-      frames = _run(cc_obj, 80, [-4.0] * 900, gain=1.6, hold=range(250, 500))
+      accels = [-4.0] * 700 + [-1.0] * 100 + [-4.0] * 300
+      frames = _run(cc_obj, 80, accels, gain=1.6, hold=range(250, 500))
       before = [f[2] for f in frames if f[0] < 250]
       held = [f[2] for f in frames if 250 <= f[0] < 500]
-      after = [f[2] for f in frames if f[0] >= 500]
+      still_hard = [f[2] for f in frames if 500 <= f[0] < 700]
+      again = [f[2] for f in frames if f[0] >= 800]
       self.assertEqual(before[-1], 320)
       if tuner:
         self.assertEqual(held[:3], [288, 256, 255], "the limiter's walk, as for a latch")
       else:
         self.assertEqual(held[0], 255)
       self.assertTrue(all(c == 255 for c in held[3:]), f"tuner {tuner}")
-      self.assertEqual(max(after), 320, f"tuner {tuner}: 320 is back once VSA is on")
+      self.assertEqual(set(still_hard), {255}, f"tuner {tuner}: the request that was running keeps 255 after the hold")
+      self.assertEqual(max(again), 320, f"tuner {tuner}: 320 is back once VSA is on and the request earns it again")
       self.assertLessEqual(max(f[2] for f in frames), 320)
-      self.assertEqual((cc_obj.brake320.counts, cc_obj.brake320.fallback_reason, cc_obj.brake320.hold), (320, "", ""))
+      self.assertEqual((cc_obj.brake320.counts, cc_obj.brake320.fallback_reason, cc_obj.brake320.hold,
+                        cc_obj.brake320.post_hold), (320, "", "", False))
+
+  def test_the_hold_ending_mid_brake_never_steps_the_ceiling_up(self):
+    # push20 review (experiment C): a -4.0 request held at 80 km/h with the hold on frames 250-500 went 255 -> 320 in one
+    # send at frame 500. Now: 255 for as long as that request runs, and post_hold says why; a request that earns no more
+    # than 255 when the hold ends gets 320 back on that frame, as before (route 191: openpilot off, request 0)
+    for tuner in (False, True):
+      cc_obj = _elesys_long_controller(tuner)
+      frames = _run(cc_obj, 80, [-4.0] * 900, gain=1.6, hold=range(250, 500))
+      self.assertEqual({f[2] for f in frames if f[0] >= 260}, {255}, f"tuner {tuner}: no step up when the hold ends")
+      self.assertEqual((cc_obj.brake320.counts, cc_obj.brake320.post_hold), (255, True))
+      cc_obj = _elesys_long_controller(tuner)
+      _run(cc_obj, 80, [-1.0] * 600, gain=1.6, hold=range(250, 500))
+      self.assertEqual((cc_obj.brake320.counts, cc_obj.brake320.post_hold), (320, False), "no hard request: 320 at once")
 
 
 class TestBrake320Law(unittest.TestCase):
@@ -679,6 +699,35 @@ class TestBrake320Fallback(unittest.TestCase):
       fb.update(False, True, False, False, settled=True, vsa_off_switch=True)
       self.assertEqual(fb.update(False, True, True, False, settled=True, vsa_off_switch=False), "vsaFault+espDisabled")
 
+  def test_the_hold_ends_only_when_vsa_reads_back_on(self):
+    # push20 review (experiment G): a 0x1A4 silence mid-episode drops the switch and restarts the start-up window, so
+    # espDisabled could not latch for 5 s - and the ceiling went back to 320 for 5.5 s with VSA still off. Now the hold
+    # stays while ESP_DISABLED reads set, espDisabled latches once the window is over, and only a clear ends a hold
+    fb = Brake320Fallback()
+    with _quiet():
+      for _ in range(50):
+        fb.update(False, True, False, False, settled=True, vsa_off_switch=True)
+      for _ in range(500):   # the flag gone, ESP_DISABLED still set, inside the restarted window
+        self.assertEqual(fb.update(False, True, False, False, settled=False, vsa_off_switch=False), "")
+        self.assertEqual(fb.hold, "vsaOffSwitch")
+      self.assertEqual(fb.update(False, True, False, False, settled=True), "espDisabled", "then push19's latch")
+      self.assertEqual(fb.hold, "")
+    # VSA back on inside the restarted window: no latch, 320 again
+    fb = Brake320Fallback()
+    with _quiet():
+      for _ in range(50):
+        fb.update(False, True, False, False, settled=True, vsa_off_switch=True)
+      fb.update(False, True, False, False, settled=False)
+      self.assertEqual(fb.hold, "vsaOffSwitch")
+      self.assertEqual(fb.update(False, False, False, False, settled=False), "")
+      self.assertEqual(fb.hold, "")
+    # never a hold without the switch first
+    fb = Brake320Fallback()
+    with _quiet():
+      for _ in range(50):
+        fb.update(False, True, False, False, settled=False)
+    self.assertEqual(fb.hold, "")
+
   def test_unconfirmed_esp_disabled_latches_exactly_as_push19(self):
     for kw in ({}, {"vsa_off_switch": False}):
       fb = Brake320Fallback()
@@ -846,6 +895,17 @@ class TestBrake320Telemetry(unittest.TestCase):
     ci.CS.brake320_fallback.hold = ""
     ci.CC.brake320.update(ci.CS)
     self.assertEqual(brake320_status(ci)["ceilingCounts"], 320)
+    # the hold ending under a request that earns more than 255: 255 until it no longer does (post_hold)
+    ci.CS.brake320_fallback.hold = "vsaOffSwitch"
+    ci.CC.brake320.update(ci.CS)
+    ci.CC.brake320.set_request(-4.0)
+    ci.CS.brake320_fallback.hold = ""
+    ci.CC.brake320.update(ci.CS)
+    st = brake320_status(ci)
+    self.assertEqual((st["ceilingCounts"], st["vsaFallback"], ci.CC.brake320.post_hold), (255, False, True))
+    ci.CC.brake320.set_request(-1.0)
+    ci.CC.brake320.update(ci.CS)
+    self.assertEqual((brake320_status(ci)["ceilingCounts"], ci.CC.brake320.post_hold), (320, False))
     ci.CS.brake320_fallback.reason, ci.CS.brake320_fallback.latched_frame = "espDisabled", 812
     st = brake320_status(ci)
     self.assertEqual((st["ceilingCounts"], st["vsaFallback"], st["vsaFallbackReason"], st["vsaFallbackFrame"]),
