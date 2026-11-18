@@ -302,9 +302,10 @@ class ElesysBrakeCeiling:
     """The most this send may put on the wire: this frame's ceiling (320, or 255 once the fallback has latched, while
     it holds and, mid-brake, after it - post_hold), but after a fallback latched (or a hold began) mid-brake no lower
     than the last send less RELEASE_STEP, so the CarController's release limiter walks the command down as it walks
-    any release (320 -> 288 -> 256 -> 255) instead of cutting 65 counts in one send; never above `allowed`. It only lets the limiter's own output through - the brake law's command
-    is already within earned_counts() - so without the limiter (the tuner off, a pedal, longitudinal off) the command
-    is at 255 at once, as every release there is immediate. Never raises: unreadable is this frame's ceiling."""
+    any release (320 -> 288 -> 256 -> 255) instead of cutting 65 counts in one send; never above `allowed`. It only
+    lets the limiter's own output through - the brake law's command is already within earned_counts() - so without the
+    limiter (the tuner off, a pedal, longitudinal off) the command is at 255 at once, as every release there is
+    immediate. Never raises: unreadable is this frame's ceiling."""
     try:
       return int(min(self.allowed, max(self.counts, int(last_sent) - RELEASE_STEP)))
     except Exception:
