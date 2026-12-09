@@ -18,16 +18,16 @@ The full merge guide and the per-area documents live in the sunnypilot repo, und
 | `CAR-HONDA-ACCORD-9G-AU.md` | area C: the car |
 | `UPSTREAM-2026-09.md` | the 2026-09 upstream sync: what arrived, and what it does on this car |
 
-## Where it stands (2026-09-27, after the upstream sync)
+## Where it stands (2026-12-10, after the upstream sync)
 
 | | |
 |---|---|
-| upstream | `sunnypilot/opendbc` `master`, fetched to `refs/upstream/master` = `f95f996f` (2026-09-02) |
-| fork point | **`f95f996f`**: upstream's head, merged on 2026-09-27. The previous fork point was `b9712d20` (2026-06-08). |
-| fork HEAD | `8bd6e314` (upstream `f95f996f` merged into the fork's `c61cfd9b`), then the review-fix commit. That becomes `sp-master` and sunnypilot's pinned pointer. |
-| upstream commits not in the fork | 0 on 2026-09-27 |
-| fork commits since the fork point | 40 at `8bd6e314` (39 excluding merges). A merge keeps history, so this counts every fork commit since `b9712d20`; use the diff to see what the fork carries. |
-| files changed | 31, plus this file (36 since the 2026-10 batch: `elesys_gas.py`, `test_elesys_gas.py`, `elesys_stop.py`, `test_elesys_stop.py` and `torque_data/override.toml` are new to the list; 39 since 2026-10-03: `vsa_fault.py`, `test_vsa_fault.py` and `fixtures/vsa_fault_frames.json.gz`; 44 since 2026-10-04, stock ACC mode: `sunnypilot/car/interfaces.py`, `sunnypilot/car/honda/values_ext.py`, `car/honda/tests/test_elesys_stock_acc.py`, `safety/tests/libsafety/safety.c` and `libsafety_py.py`; 48 since 2026-10-05, batch 2 merged beside it: `safety/sunnypilot/mads.h`, `safety/tests/mads_common.py`, `sunnypilot/car/honda/shadow_learn.py` and `test_shadow_learn.py`; since 2026-10-09 also `car/honda/tests/test_elesys_radar.py`, the radar's speed scale) |
+| upstream | `sunnypilot/opendbc` `master` at `c9f9841e` (2026-12-05), the opendbc that sunnypilot `4dcf9b00f` pins; the commands below fetch it to `refs/upstream/master` |
+| fork point | **`c9f9841e`**, merged on 2026-12-10 into push20's `34841713` (branch `sync1207-merge`). The previous fork point was `f95f996f` (2026-09-27), and `b9712d20` (2026-06-08) before that. |
+| fork HEAD | the merge of `c9f9841e` and its follow-up commits on `sync1207-merge`. That becomes `sp-master` and sunnypilot's pinned pointer when the sync lands. |
+| upstream commits not in the fork | 0 on 2026-12-10 (the merge brought 283) |
+| fork commits since the fork point | 121 at push20's `34841713` (109 excluding merges), plus the 2026-12 merge and its follow-ups. A merge keeps history, so this counts every fork commit since `b9712d20`; use the diff to see what the fork carries. |
+| files changed | 61 against `c9f9841e`, this file and `.codespellignore` included (31 plus this file after the 2026-09 sync) |
 
 **Branches.** This fork's GitHub default branch is `master` (`fe144714`), not `sp-master`. The submodule clone in the
 Windows checkout (`S:/OP/sp-live/opendbc_repo`) fetches only `master`
@@ -38,13 +38,13 @@ fetches every branch. Check the remote with `git ls-remote origin sp-master` and
 
 ```bash
 git fetch --no-tags https://github.com/sunnypilot/opendbc.git +master:refs/upstream/master
-git merge-base HEAD refs/upstream/master                            # f95f996f until upstream moves on
-git rev-list --count refs/upstream/master..HEAD                     # 40 at 8bd6e314
-git rev-list --count HEAD..refs/upstream/master                     # 0 on 2026-09-27: the next merge's size
-git diff --name-status refs/upstream/master HEAD                    # the 31 files and this one
+git merge-base HEAD refs/upstream/master                            # c9f9841e until upstream moves on
+git rev-list --count refs/upstream/master..HEAD                     # 121 at push20's 34841713, plus the 2026-12 merge and its follow-ups
+git rev-list --count HEAD..refs/upstream/master                     # 0 on 2026-12-10: the next merge's size
+git diff --name-status refs/upstream/master HEAD                    # 61 files on 2026-12-10, this one included
 MB=$(git merge-base HEAD refs/upstream/master)
 git rev-list --count $MB..refs/upstream/master -- <file>            # conflict risk of one file
-git grep -n -E "FORK(\(|:)" -- opendbc | wc -l                      # 107 with stock ACC mode and batch 2 (2026-10-05; 98 with stock ACC mode alone, 70 after the VSA fault, 49 after the 2026-10 batch, 31 after the sync)
+git grep -n -E "FORK(\(|:)" -- opendbc | wc -l                      # 233 after the 2026-12 sync (230 at push20; 107 on 2026-10-05, 31 after the 2026-09 sync)
 ```
 
 ## Files by area
@@ -84,7 +84,8 @@ the 2026-09 merge.
   `SP_HUD_PROTOCOL_VERSION = 3`, `SP_OP_STATE_*`, `SP_HUD_MAX_TORQUE = 0`, `create_sp_hud_status()`. Since
   2026-10-12 `OP_SATURATED` carries `CC_SP.lateralControl.steerSaturated` (selfdrived's conditions), not `saturated`.
 * **`opendbc/car/honda/carstate.py`** (0): registers `GW_ACTIVE`, `GW_STEER_GRANT` and `EPS_LIN_RAW`
-  liveness-exempt, and changes the call to `CarStateExt.update(self, ret, ret_sp, can_parsers)`.
+  liveness-exempt, and changes the call to `CarStateExt.update_ext(self, ret, ret_sp, can_parsers)` (`update()` until
+  the 2026-12 sync renamed the mixin methods).
 * `opendbc/sunnypilot/car/honda/carstate_ext.py` (0):
   * `_update_linbus_gateway()` decodes `0x704`. It sets `linbusGateway.present = True` every frame on every
     `HONDA_ELESYS` car, board or no board; since 2026-10-12 also `blinkerCapped` (`INH_BLINKER` and fresh; logged,
@@ -113,7 +114,8 @@ the 2026-09 merge.
 ### C. The car
 
 * **`opendbc/car/honda/values.py`** (0):
-  * `HondaFlags.ELESYS = 1024`, `HondaSafetyFlags.ELESYS_SCM_STANDDOWN = 32`, `CAR.HONDA_ACCORD_9G_AU`;
+  * `HondaFlags.ELESYS = 8192` (1024 until the 2026-12 sync: upstream took 1024 for `HAS_BSM`),
+    `HondaSafetyFlags.ELESYS_SCM_STANDDOWN = 32`, `CAR.HONDA_ACCORD_9G_AU`;
   * `HONDA_ELESYS = frozenset(c for c in CAR if c.config.flags & HondaFlags.ELESYS)`, after the `HONDA_BOSCH*` sets
     (it was `CAR.with_flags(...)` before the sync);
   * `STEER_THRESHOLD` 600;
@@ -369,10 +371,36 @@ and the fork's code now has this shape:
   survive.
 * **A deprecated field.** `ret.vEgoStopping = 0.8` would raise on upstream's `car.capnp`; it is deleted, and sunnypilot
   carries the car's stopping speed and ramp in `stopping_tune.py`.
-* **Behaviour.** Upstream `4455464a` sets `minEnableSpeed = -1` for gas-interceptor Hondas; `_get_params_sp()` exempts
+* **Behavior.** Upstream `4455464a` sets `minEnableSpeed = -1` for gas-interceptor Hondas; `_get_params_sp()` exempts
   `HONDA_ELESYS`, so this car keeps 19 mph.
 * **A test that kept passing but stopped testing.** `test_dynamic_tuning_integration.py` section [15] passed
   `driver_torque_stale` positionally, where upstream now has `left_edge_detected`. It passes it by keyword.
+
+**What the 2026-12 merge did.** Merging upstream `c9f9841e` (the opendbc that sunnypilot `4dcf9b00f` pins) into
+push20's `34841713` conflicted in 14 files: `carcontroller.py`, `carstate.py`, `values.py`, `radar_interface.py`,
+`sunnypilot/car/interfaces.py`, `sunnypilot/car/honda/carstate_ext.py`, `sunnypilot/car/honda/gas_interceptor.py`,
+`safety/modes/honda.h`, `safety/tests/test_honda.py`, `safety/sunnypilot/mads.h`, `safety/tests/mads_common.py`,
+`safety/tests/libsafety/libsafety_py.py`, `car/tests/routes.py` and `car/torque_data/substitute.toml`. The upstream
+changes the fork's code was moved onto:
+
+* **A flag value.** Upstream `326d848a` added `HondaFlags.HAS_BSM = 1024`, the fork's `ELESYS` value, and replaced
+  `CP.enableBsm` with `has_bsm(CP, CP_SP)` in `sunnypilot/car/interfaces.py`. `ELESYS` is now `8192`; `has_bsm()` is
+  false on this car (upstream detects BSM on the CR-V 5G only). Routes logged before the sync carry 1024 in
+  `carParams.flags`: read them with the old table. `test_elesys.py` `TestElesysFlagsSync1207` requires one bit per name
+  in `HondaFlags`, `HondaFlagsSP`, `HondaSafetyFlags` and `HondaSafetyFlagsSP`.
+* **Renamed mixin methods.** `MadsCarController.update_mads()`, `GasInterceptorCarController.update_gas_interceptor()`
+  (the fork's `tuner` argument stays last), `CarStateExt.update_ext()` and `update_icbm()`; `CarController` also takes
+  upstream's new `EpsModCarController` base (`sunnypilot/car/honda/eps_mod.py`), whose lookup is `None` on this car,
+  modified-EPS flag or not.
+* **No more `CarParams.lateralParams` or `mass`** (upstream `cdf27c4b`). `STEER_MAX` comes from `CarControllerParams`
+  (the default 2560 here) and upstream's wire is `int(clip(-torque, -1, 1) * STEER_MAX)`. On `HONDA_ELESYS` a
+  `FORK(HONDA_ACCORD_9G_AU)` branch keeps push20's `np.interp`: the two differ by one count where the torque sits a hair
+  under a whole count (the brake-release ceiling's 1 - 16/20 gives -512 against -511). `TestElesysSteerMaxSync1207`
+  checks `0x0E4` against push20's arithmetic frame by frame, and that the sequence tells the two apart.
+* **`CC_SP` is a capnp reader.** Since sunnypilot #2146 card hands `CI.apply` the reader of `carControlSP`
+  (`convert_carControlSP()` is gone): read-only, schema defaults, capnp enums. The Honda code only reads attributes.
+  `TestElesysCarControlSPReader` runs `CarController` on a reader (a copy of `custom.capnp`'s `CarControlSP`, the fork's
+  `lateralControl` and `speedLimitNowFlash` included) and on the dataclass, and requires identical frames.
 
 Next time: the same five files are where upstream's Honda work lands. Re-run the conflict-risk command first. The
 complete steps, checks and on-car verification are in the sunnypilot `docs/fork/README.md`.
@@ -382,25 +410,34 @@ complete steps, checks and on-car verification are in the sunnypilot `docs/fork/
 Run from this directory with `PYTHONPATH=.` (in the sunnypilot venv, which has opendbc's dependencies):
 
 ```bash
-python -m unittest opendbc.car.honda.tests.test_honda opendbc.car.honda.tests.test_elesys   # 77 tests (76 in test_elesys)
+python -m unittest opendbc.car.honda.tests.test_honda opendbc.car.honda.tests.test_elesys   # 152 tests (151 in test_elesys; 2026-12)
+python -m unittest opendbc.car.honda.tests.test_elesys_brake320                           # 35 tests: brake320 (builds libsafety)
+python -m unittest opendbc.car.honda.tests.test_elesys_pump_brake_flags                   # 7 tests: the pump rule's flag
 python -m unittest opendbc.sunnypilot.car.honda.test_elesys_gas                            # 38 tests: the gas law and the launch cap
-python -m unittest opendbc.sunnypilot.car.honda.test_elesys_stop                           # 28 tests: the soft final stop
-python -m unittest opendbc.car.honda.tests.test_elesys_stock_acc                          # 17 tests: stock ACC mode
-python -m unittest opendbc.car.honda.tests.test_elesys_radar                              # 11 tests: the radar's REL_SPEED scale and track slots
-python -m unittest opendbc.sunnypilot.car.honda.test_shadow_learn                          # 21 tests: the shadow learners
+python -m unittest opendbc.sunnypilot.car.honda.test_elesys_stop                           # 38 tests: the soft final stop
+python -m unittest opendbc.car.honda.tests.test_elesys_stock_acc                          # 18 tests: stock ACC mode
+python -m unittest opendbc.car.honda.tests.test_elesys_radar                              # 12 tests: the radar's REL_SPEED scale and track slots
+python -m unittest opendbc.sunnypilot.car.honda.test_shadow_learn                          # 31 tests: the shadow learners
 python -m unittest opendbc.sunnypilot.car.honda.test_vsa_fault                             # 33 tests: the VSA's own fault
 python -m unittest opendbc.sunnypilot.car.honda.test_vsa_switch                            # 24 tests: the driver's VSA OFF switch (push20)
 python -m unittest opendbc.sunnypilot.car.honda.test_blr                                   # 15 tests: the brake-lamp board's telemetry
-python -m unittest opendbc.safety.tests.test_honda                                          # builds libsafety; 1091 run, OK (skipped=73) (2026-10-05, stock ACC mode + batch 2)
+python -m unittest opendbc.safety.tests.test_honda                                          # builds libsafety; on 2026-12-10 it does not build until the owner's port lands (below)
 python -m unittest opendbc.car.tests.test_car_interfaces -k HONDA_ACCORD_9G_AU
-python -m unittest discover -s opendbc/sunnypilot/car -t .                                  # 143 tests (2026-10-05, stock ACC mode + batch 2), including the integration script
+python -m unittest discover -s opendbc/sunnypilot/car -t .                                  # 218 tests (2026-12-10), including the integration script
 python opendbc/sunnypilot/car/honda/test_dynamic_tuning.py
 python opendbc/sunnypilot/car/honda/test_dynamic_tuning_integration.py                      # §15 SKIPs without openpilot on PYTHONPATH
-python -m unittest discover                                                                 # 10231 run, OK (skipped=1272) (2026-10-05, stock ACC mode + batch 2)
+python -m unittest discover                                                                 # 2026-12-10: 14390 run, 13053 errors (every one the libsafety build, below), 413 skipped
 ./test.sh                                                                                   # uv lock check, then ruff, ty, codespell, cpplint, MISRA, unittest-parallel
 ```
 
-**No known failure after the sync.** The section [10] check that failed before it ("v3: enabled, lateral available,
+**After the 2026-12 sync.** The owner's own brake-switch mirror lines (section E) went through the merge byte-identical
+and are ported to upstream's API by the owner. Until that lands libsafety does not compile (`safety/modes/honda.h`), so
+every safety test, `test_elesys.py` `TestElesysNowFlash.test_panda_allows_every_flashed_frame`, `test_elesys_brake320.py`
+`TestCarSideNeverExceedsPanda`, MISRA and the coverage gate stop at the build; nothing else fails. In a throwaway copy
+without those lines everything passes: `discover` 14119 run, OK (skipped=1484); the safety suite 12777 run, OK
+(skipped=1131), 100 % line and branch coverage; MISRA, cpplint and codespell clean.
+
+**No known failure after the 2026-09 sync.** The section [10] check that failed before it ("v3: enabled, lateral available,
 not asking -> READY and LAT_READY") predated `43a98b9d`, which made `LAT_READY` follow `CC_SP.mads.enabled`. The test
 now sets `mads.enabled` for that case and adds a MADS-off case that expects `LAT_READY` clear. The two cross-mode
 failures of `test_tx_hook_on_wrong_safety_mode` on `0x500` between the Elesys stand-down modes are fixed by the
@@ -412,4 +449,5 @@ nothing failed, so `unittest-parallel` discovery reports a real test instead of 
 `dt._open_params` at import. `test_dynamic_tuning.py` still calls `sys.exit(1)` at import on a failure; it passes today,
 but a failure would show up as a module that failed to import.
 
-`ty check` reports 4 `invalid-assignment` errors in the tuner scripts; they predate the sync.
+`ty check` (ty 0.0.104 since the 2026-12 sync) reports findings only on the owner's own lines, in `test_honda.py`
+and `test_brake_switch_mirror.py`. The tuner scripts' 4 `invalid-assignment` errors are ignored inline.
