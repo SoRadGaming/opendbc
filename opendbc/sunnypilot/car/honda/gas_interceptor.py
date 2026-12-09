@@ -26,7 +26,7 @@ class GasInterceptorCarController:
     # FORK(HONDA_ELESYS): reads HondaElesysGasLawV2 here, once, when CarController is built (ignition)
     self.elesys_gas = ElesysGasLaw() if (CP.carFingerprint in HONDA_ELESYS and CP_SP.enableGasInterceptor) else None
 
-  def update(self, CC: structs.CarControl, CS: structs.CarState, gas: float, brake: float, wind_brake: float,
+  def update_gas_interceptor(self, CC: structs.CarControl, CS: structs.CarState, gas: float, brake: float, wind_brake: float,
              packer, frame: int, tuner=None) -> list[CanData]:
     can_sends = []
 

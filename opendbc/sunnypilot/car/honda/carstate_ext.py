@@ -117,8 +117,8 @@ class CarStateExt:
     # confirmation (shadow_learn.py). Not a CarState field; nan until read, and on other cars.
     self.pcm_pedal_gas = float("nan")
 
-  def update(self, ret: structs.CarState, ret_sp: structs.CarStateSP,
-             can_parsers: dict[StrEnum, CANParser]) -> None:
+  def update_ext(self, ret: structs.CarState, ret_sp: structs.CarStateSP,
+                 can_parsers: dict[StrEnum, CANParser]) -> None:
     cp = can_parsers[Bus.pt]
     cp_cam = can_parsers[Bus.cam]
 
@@ -227,7 +227,7 @@ class CarStateExt:
     # the board's mirror substituted above - and debounced; this overwrites upstream's carstate.py line. A latched value
     # counts as not pressed, and while it is latched the output is False outright, as before.
     pressed = not latched and abs(ret.steeringTorque) > STEER_THRESHOLD.get(self.CP.carFingerprint, 1200)
-    ret.steeringPressed = self.update_steering_pressed(pressed, STEERING_PRESSED_MIN_COUNT) and not latched
+    ret.steeringPressed = self.update_steering_pressed(pressed, STEERING_PRESSED_MIN_COUNT) and not latched  # ty: ignore[missing-attribute]
 
   def _eps_lin_driver_torque_valid(self, cp: CANParser) -> bool:
     """Is the board's EPS mirror fresh enough, and did the EPS frame behind it check out?
@@ -428,7 +428,7 @@ class CarStateExt:
     ret_sp.linbusGateway.epsAck = valid and bool(g["EPS_ACK"])
     # NOT a latch, whatever the signal is called on the wire. Byte 3 bit 1 is the board's
     # `refusing` flag (gw_active.c:1391), which is a TIMED hold: GW_REFUSE_HOLD_MS = 60 s for
-    # an EPS error state, but GW_NOACK_HOLD_MS = 3 s for a merely missing acknowledgement
+    # an EPS error state, but GW_NOACK_HOLD_MS = 3 s for a merely missing acknowledgment
     # (gw_active.c:1017-1022). "The board is inside its refusal hold", nothing stronger.
     ret_sp.linbusGateway.epsLatched = valid and eps_latched
     ret_sp.linbusGateway.epsErrorState = int(g["EPS_ERROR_STATE"]) if valid else 0

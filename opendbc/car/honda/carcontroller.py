@@ -10,6 +10,7 @@ from opendbc.car.interfaces import CarControllerBase
 from opendbc.sunnypilot.car.honda.mads import MadsCarController
 from opendbc.sunnypilot.car.honda.gas_interceptor import GasInterceptorCarController
 from opendbc.sunnypilot.car.honda.icbm import IntelligentCruiseButtonManagementInterface
+from opendbc.sunnypilot.car.honda.eps_mod import EpsModCarController
 from opendbc.sunnypilot.car.honda.dynamic_tuning import HondaDynamicTuner
 from opendbc.sunnypilot.car.honda.elesys_stop import ElesysSoftStop  # FORK(HONDA_ACCORD_9G_AU): soft final stop
 from opendbc.sunnypilot.car.honda.values_ext import HondaFlagsSP  # FORK(HONDA_ACCORD_9G_AU): stock ACC mode
@@ -393,12 +394,14 @@ def linbus_gateway_actuating(CS) -> bool:
     return True
 
 
-class CarController(CarControllerBase, MadsCarController, GasInterceptorCarController, IntelligentCruiseButtonManagementInterface):
+class CarController(CarControllerBase, MadsCarController, GasInterceptorCarController, IntelligentCruiseButtonManagementInterface,
+                    EpsModCarController):
   def __init__(self, dbc_names, CP, CP_SP):
     CarControllerBase.__init__(self, dbc_names, CP, CP_SP)
     MadsCarController.__init__(self)
     GasInterceptorCarController.__init__(self, CP, CP_SP)
     IntelligentCruiseButtonManagementInterface.__init__(self, CP, CP_SP)
+    EpsModCarController.__init__(self, CP, CP_SP)
     self.packer = CANPacker(dbc_names[Bus.pt])
     self.params = CarControllerParams(CP)
     self.CAN = hondacan.CanBus(CP)
@@ -440,7 +443,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.brake_release_frames = 0
 
   def update(self, CC, CC_SP, CS, now_nanos):
-    MadsCarController.update(self, self.CP, CC, CC_SP)
+    MadsCarController.update_mads(self, self.CP, CC, CC_SP)
     actuators = CC.actuators
     hud_control = CC.hudControl
     hud_v_cruise = hud_control.setSpeed / CS.v_cruise_factor if hud_control.speedVisible else 255
@@ -518,8 +521,18 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     # **** process the car messages ****
 
     # steer torque is converted back to CAN reference (positive when steering right)
-    apply_torque = int(np.interp(-limited_torque * self.params.STEER_MAX,
-                                 self.params.STEER_LOOKUP_BP, self.params.STEER_LOOKUP_V))
+    apply_torque = int(np.clip(-limited_torque, -1.0, 1.0) * self.params.STEER_MAX)
+    if self.eps_mod_lookup is not None:
+      apply_torque = EpsModCarController.get_apply_torque(self, limited_torque)
+    elif self.CP.carFingerprint in HONDA_ELESYS:
+      # FORK(HONDA_ACCORD_9G_AU): push20's arithmetic, so 0x0E4 stays bit-identical. Upstream dropped the torque lookup
+      # (cdf27c4b) for the line above; this car's lookup was the identity over [-2560, 2560], the same map, but interp
+      # computes the negative half as (x + 2560) - 2560, which rounds: a torque a hair under a whole count lands one
+      # count further from zero than the plain truncation. The brake-release ceiling makes one, 1 - 16/20 =
+      # 0.19999999999999996: -512 here, -511 on upstream's line. STEER_MAX is CarControllerParams' default 2560 here
+      # (no upstream list names this car). test_elesys.py TestElesysSteerMaxSync1207 pins it frame by frame.
+      steer_max = self.params.STEER_MAX
+      apply_torque = int(np.interp(-limited_torque * steer_max, [-steer_max, 0, steer_max], [-steer_max, 0, steer_max]))
 
     # Send CAN commands
     can_sends = []
@@ -558,7 +571,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     # routes openpilot sent 289,625 ACC_HUD frames with PCM_GAS = 0 and PCM_SPEED = 0 in
     # 100% of them, so the whole channel was inherited belief, never a measurement. The
     # interceptor is also simply the easier actuator to control -- the PCM has its own
-    # limits, lags and dual-servo behaviour, and it differs per car, so anything learned
+    # limits, lags and dual-servo behavior, and it differs per car, so anything learned
     # about it would not transfer. The interceptor owns the gas at every speed, which is
     # what stock upstream already does for a GasInterceptor car.
     if self.CP_SP.enableGasInterceptor or not CC.longActive:
@@ -677,9 +690,9 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
 
           # the learned aero scale has to apply to both sides of the term or the wind learner
           # would be measuring an error it cannot influence
-          can_sends.extend(GasInterceptorCarController.update(self, CC, CS, gas, brake,
-                                                              wind_brake * self.dynamic_tuner.wind_scale(),
-                                                              self.packer, self.frame, self.dynamic_tuner))
+          can_sends.extend(GasInterceptorCarController.update_gas_interceptor(self, CC, CS, gas, brake,
+                                                                              wind_brake * self.dynamic_tuner.wind_scale(),
+                                                                              self.packer, self.frame, self.dynamic_tuner))
           self.dynamic_tuner.update_wind(CC, CS, float(wind_brake_ms2))
 
     # FORK(HONDA_ACCORD_9G_AU): never in stock ACC mode - the radar hears the driver's real SCM_BUTTONS (MAIN_ON) then
@@ -787,7 +800,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
             self.gas = pcm_accel / self.params.NIDEC_GAS_MAX
 
     # Intelligent Cruise Button Management
-    can_sends.extend(IntelligentCruiseButtonManagementInterface.update(self, CC_SP, self.packer, self.frame,
+    can_sends.extend(IntelligentCruiseButtonManagementInterface.update_icbm(self, CC_SP, self.packer, self.frame,
                                                                        self.last_button_frame, self.CAN))
 
     new_actuators = actuators.as_builder()
