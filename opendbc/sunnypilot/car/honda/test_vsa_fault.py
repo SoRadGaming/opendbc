@@ -331,7 +331,7 @@ class TestNeverRaises(unittest.TestCase):
           d = bytearray(rng.getrandbits(8) for _ in range(lengths[addr]))
           counters[addr] = (counters[addr] + 1) & 3
           d[-1] = (counters[addr] << 4)
-          d[-1] |= honda_checksum(addr, d)
+          d[-1] |= honda_checksum(addr, bytes(d))
           frames.append((addr, bytes(d), 0))
         ret, ret_sp = ci.update([(int((i + 1) * 1e7), frames)])
         self.assertIsInstance(ret_sp.vsaFault, bool)

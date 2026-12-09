@@ -49,6 +49,12 @@ class Episode:
   def run(self, n, cmd, **kw):
     return [self.step(cmd(i) if callable(cmd) else cmd, **kw) for i in range(n)]
 
+  @property
+  def s(self) -> es.SoftStopState:
+    """self.st, for a test that expects a soft stop in progress (an assert, not an AttributeError, if none)."""
+    assert self.st is not None, "no soft stop in progress"
+    return self.st
+
   def first_rise(self):
     return next((i for i, r in enumerate(self.rising) if r), None)
 
@@ -82,13 +88,13 @@ class TestSoftStop(unittest.TestCase):
     held = next(i for i, o in enumerate(out) if o > CAP)
     self.assertGreaterEqual(held * DT, 0.5)                # >= 0.5 s at the cap after wheel-zero
     self.assertLessEqual(held * DT, es.SOFT_STOP_SETTLE)
-    self.assertEqual(ep.st.reason, "settle")
+    self.assertEqual(ep.s.reason, "settle")
     rise = out[held:]
     self.assertEqual(rise[0], CAP + 5)                     # 250 counts/s: 5 per 50 Hz frame
     reached = rise.index(189)
     self.assertLessEqual(reached * DT, (189 - CAP) / es.SOFT_STOP_RISE + DT)   # 105 -> 189 in ~0.34 s
     self.assertEqual(set(rise[reached:]), {189})           # then today's hold, exactly
-    self.assertFalse(ep.st.armed)                          # and the ceiling is out of the way
+    self.assertFalse(ep.s.armed)                          # and the ceiling is out of the way
 
   def test_no_escape_while_the_brake_is_still_rising(self):
     # entered with 30 counts and aEgo -0.1 because pressure is still building: the audit's plain
@@ -102,12 +108,12 @@ class TestSoftStop(unittest.TestCase):
     lag = frames(es.SOFT_STOP_AT_CEILING)
     self.assertEqual(set(out[at_cap:at_cap + lag]), {CAP})
     firm = (len(out) - at_cap - lag) * es.SOFT_STOP_FIRM_GAIN * 0.4 * DT
-    self.assertAlmostEqual(ep.st.firm_cb, firm, delta=1e-6)
-    self.assertEqual(max(out), int(ep.st.ceiling))
-    self.assertAlmostEqual(ep.st.ceiling, CAP + firm, delta=1e-6)
+    self.assertAlmostEqual(ep.s.firm_cb, firm, delta=1e-6)
+    self.assertEqual(max(out), int(ep.s.ceiling))
+    self.assertAlmostEqual(ep.s.ceiling, CAP + firm, delta=1e-6)
     # it does escape, but only 0.3 s + 0.4 s after reaching the cap
     ep.run(frames(0.3), 189, a_ego=-0.1)
-    self.assertEqual(ep.st.reason, "weak")
+    self.assertEqual(ep.s.reason, "weak")
     self.assertAlmostEqual((ep.first_rise() - at_cap + 1) * DT, 0.3 + 0.4, delta=1e-9)
 
   def test_weak_decel_at_the_ceiling_rises(self):
@@ -115,11 +121,11 @@ class TestSoftStop(unittest.TestCase):
     ep.run(frames(1.0), 180, a_ego=-0.1)
     first, at_cap = ep.first_rise(), ep.out.index(CAP)
     self.assertIsNotNone(first)
-    self.assertEqual(ep.st.reason, "weak")
+    self.assertEqual(ep.s.reason, "weak")
     self.assertAlmostEqual((first - at_cap + 1) * DT, 0.3 + 0.4, delta=1e-9)
     # round 10: the firm-up had raised the ceiling 150 * 0.4 counts/s for the 0.4 s before the rise; the rise adds 5 a frame
     self.assertEqual(ep.out[first], int(ep.ceilings[first]))
-    self.assertAlmostEqual(ep.ceilings[first], CAP + ep.st.firm_cb + es.SOFT_STOP_RISE * DT, delta=1e-6)
+    self.assertAlmostEqual(ep.ceilings[first], CAP + ep.s.firm_cb + es.SOFT_STOP_RISE * DT, delta=1e-6)
     self.assertEqual(set(ep.out[at_cap:at_cap + frames(es.SOFT_STOP_AT_CEILING)]), {CAP})
 
   def test_real_deceleration_at_the_ceiling_does_not_escape(self):
@@ -136,9 +142,9 @@ class TestSoftStop(unittest.TestCase):
         out = ep.run(frames(1.2), 180, a_ego=a_ego)
         self.assertIsNone(ep.first_rise())                 # no 250/s rise: aEgo is beyond -0.25
         counted = len(out) - frames(es.SOFT_STOP_AT_CEILING)    # frames after 0.3 s at the ceiling
-        self.assertAlmostEqual(ep.st.firm_cb, counted * es.SOFT_STOP_FIRM_GAIN * short * DT, delta=1e-6)
+        self.assertAlmostEqual(ep.s.firm_cb, counted * es.SOFT_STOP_FIRM_GAIN * short * DT, delta=1e-6)
         self.assertEqual(out[-1], int(ep.ceilings[-1]))
-        self.assertAlmostEqual(ep.ceilings[-1], CAP + ep.st.firm_cb, delta=1e-6)
+        self.assertAlmostEqual(ep.ceilings[-1], CAP + ep.s.firm_cb, delta=1e-6)
         self.assertTrue(all(b >= a for a, b in zip(ep.ceilings, ep.ceilings[1:], strict=False)))
 
   def test_firm_up_is_bounded_and_unknown_counts_as_the_most(self):
@@ -146,30 +152,30 @@ class TestSoftStop(unittest.TestCase):
       with self.subTest(a_ego=a_ego):
         ep = Episode()
         ep.run(frames(0.3), 180, a_ego=-0.6)               # 0.3 s at the ceiling, decelerating
-        before = ep.st.ceiling
+        before = ep.s.ceiling
         ep.step(180, a_ego=a_ego)
-        self.assertAlmostEqual(ep.st.ceiling - before, es.SOFT_STOP_FIRM_GAIN * es.SOFT_STOP_FIRM_MAX_ERR * DT, delta=1e-9)
+        self.assertAlmostEqual(ep.s.ceiling - before, es.SOFT_STOP_FIRM_GAIN * es.SOFT_STOP_FIRM_MAX_ERR * DT, delta=1e-9)
 
   def test_firm_up_only_while_the_ceiling_is_what_holds_the_brake(self):
     ep = Episode()
     ep.run(frames(1.0), 90, a_ego=0.0)                     # the command is under the ceiling: nothing to firm
-    self.assertEqual(ep.st.firm_cb, 0.0)
+    self.assertEqual(ep.s.firm_cb, 0.0)
     self.assertEqual(set(ep.out[1:]), {90})
     ep = Episode()
     ep.run(frames(0.2), 180, a_ego=-0.6)
     ep.run(frames(0.5), 180, wheels_zero=True, a_ego=0.0)  # wheels at zero: aEgo means nothing, the ceiling is frozen
-    self.assertEqual(ep.st.firm_cb, 0.0)
-    self.assertEqual(ep.st.ceiling, float(CAP))
+    self.assertEqual(ep.s.firm_cb, 0.0)
+    self.assertEqual(ep.s.ceiling, float(CAP))
 
   def test_firm_up_never_raises_the_command_and_stops_once_rising(self):
     ep = Episode()
     cmds = [120] * 40 + [200] * (frames(1.9) - 40)
     out = ep.run(len(cmds), lambda i: cmds[i], a_ego=-0.1)
     self.assertTrue(all(o <= c for o, c in zip(out, cmds, strict=False)))
-    self.assertEqual(ep.st.reason, "weak")
-    firm = ep.st.firm_cb
+    self.assertEqual(ep.s.reason, "weak")
+    firm = ep.s.firm_cb
     ep.run(frames(0.3), 200, a_ego=-0.1)
-    self.assertEqual(ep.st.firm_cb, firm)                  # once the rise has started the firm-up adds nothing
+    self.assertEqual(ep.s.firm_cb, firm)                  # once the rise has started the firm-up adds nothing
 
   def test_firm_up_constants_and_its_rate(self):
     # round 10's numbers pinned, not read back: 150 counts/s per m/s^2 short of 0.5 m/s^2, the shortfall capped at 0.5, so
@@ -180,7 +186,7 @@ class TestSoftStop(unittest.TestCase):
       with self.subTest(a_ego=a_ego):
         ep = Episode()
         ep.run(frames(1.5), 230, a_ego=a_ego)
-        self.assertGreater(ep.st.firm_cb, 0.0)
+        self.assertGreater(ep.s.firm_cb, 0.0)
         steps = [ep.ceilings[i + 1] - ep.ceilings[i] for i in range(len(ep.ceilings) - 1) if not ep.rising[i + 1]]   # before the rise
         self.assertLessEqual(max(steps), 75. * DT + 1e-9)
         if a_ego != -0.4:                                     # at the most shortfall it is exactly 75 counts/s
@@ -189,11 +195,11 @@ class TestSoftStop(unittest.TestCase):
   def test_firm_up_stops_when_the_command_drops_under_the_firmed_ceiling(self):
     ep = Episode()
     ep.run(frames(0.8), 180, a_ego=-0.3)                     # firmed up for 0.5 s at 30 counts/s
-    firm, ceiling = ep.st.firm_cb, ep.st.ceiling
+    firm, ceiling = ep.s.firm_cb, ep.s.ceiling
     self.assertGreater(firm, 0.0)
     out = ep.run(frames(0.6), 90, a_ego=-0.3)                # the command falls under it: it no longer holds the brake
     self.assertEqual(set(out), {90})
-    self.assertEqual((ep.st.firm_cb, ep.st.ceiling), (firm, ceiling))
+    self.assertEqual((ep.s.firm_cb, ep.s.ceiling), (firm, ceiling))
     self.assertIsNone(ep.first_rise())
 
   def test_max_roll_grows_with_the_entry_speed(self):
@@ -207,7 +213,7 @@ class TestSoftStop(unittest.TestCase):
       with self.subTest(v=v):
         ep = Episode(v_ego=v)
         ep.run(frames(4.0), 189, a_ego=-0.6)               # decelerating, never reaching wheel-zero
-        self.assertEqual(ep.st.reason, "max_roll")
+        self.assertEqual(ep.s.reason, "max_roll")
         self.assertAlmostEqual((ep.first_rise() + 1) * DT, expect, delta=DT / 2)
 
   def test_one_real_deceleration_frame_restarts_the_weak_count(self):
@@ -218,7 +224,7 @@ class TestSoftStop(unittest.TestCase):
     ep.run(frames(0.38), 180, a_ego=-0.1)
     self.assertIsNone(ep.first_rise())
     ep.run(frames(0.04), 180, a_ego=-0.1)
-    self.assertEqual(ep.st.reason, "weak")
+    self.assertEqual(ep.s.reason, "weak")
 
   def test_leaving_the_ceiling_restarts_the_at_ceiling_count(self):
     ep = Episode()
@@ -227,7 +233,7 @@ class TestSoftStop(unittest.TestCase):
     ep.run(frames(0.68), 180, a_ego=-0.1)                  # 0.68 s < 0.3 + 0.4 again
     self.assertIsNone(ep.first_rise())
     ep.step(180, a_ego=-0.1)
-    self.assertEqual(ep.st.reason, "weak")
+    self.assertEqual(ep.s.reason, "weak")
 
   def test_the_cap_is_grade_aware(self):
     add = es.soft_stop_cap(math.radians(-2.5)) - es.SOFT_STOP_ROLL_CB
@@ -259,14 +265,14 @@ class TestSoftStop(unittest.TestCase):
     ep.run(frames(0.2), 180, wheels_zero=True)
     self.assertIsNone(ep.first_rise())
     o = ep.step(180, wheels_zero=False)
-    self.assertEqual(ep.st.reason, "moving")
+    self.assertEqual(ep.s.reason, "moving")
     self.assertEqual(o, CAP + 5)
 
   def test_entered_at_standstill_is_never_capped(self):
     ep = Episode(entry=189, wheels_zero=True)
     self.assertEqual(ep.run(frames(0.5), 189, wheels_zero=True), [189] * frames(0.5))
     self.assertEqual(ep.run(frames(0.5), 200, wheels_zero=False), [200] * frames(0.5))   # creeping
-    self.assertFalse(ep.st.armed)
+    self.assertFalse(ep.s.armed)
 
   def test_outside_the_stopping_gate_there_is_no_cap_and_the_state_resets(self):
     ep = Episode()
@@ -274,19 +280,19 @@ class TestSoftStop(unittest.TestCase):
     self.assertEqual(ep.step(180, stopping=False), 180)
     self.assertIsNone(ep.st)
     self.assertEqual(ep.step(150), 150)                    # a fresh stop: entry 150 is the ceiling
-    self.assertEqual(ep.st.ceiling, 150.0)
-    self.assertEqual(ep.st.t, DT)
+    self.assertEqual(ep.s.ceiling, 150.0)
+    self.assertEqual(ep.s.t, DT)
 
   def test_max_roll_bounds_the_soft_phase(self):
     ep = Episode()
     ep.run(frames(3.0), 189, a_ego=-0.6)                   # decelerating, never reaching wheel-zero
     first = ep.first_rise()
-    self.assertEqual(ep.st.reason, "max_roll")
+    self.assertEqual(ep.s.reason, "max_roll")
     self.assertAlmostEqual((first + 1) * DT, es.SOFT_STOP_MAX_ROLL, delta=DT / 2)
     self.assertEqual(set(ep.out[1:first]), {CAP})
     done = next(i for i, c in enumerate(ep.ceilings) if c >= es.SOFT_STOP_DONE_CB)
     self.assertLessEqual((done + 1) * DT, es.SOFT_STOP_MAX_ROLL + (255 - CAP) / es.SOFT_STOP_RISE + 2 * DT)
-    self.assertFalse(ep.st.armed)
+    self.assertFalse(ep.s.armed)
 
   def test_max_roll_counts_from_entry_not_rolling_time(self):
     # rolling 1.6 s, then the wheels read zero: the settle would end 2.15 s after entry, but MAX_ROLL
@@ -296,14 +302,14 @@ class TestSoftStop(unittest.TestCase):
     self.assertIsNone(ep.first_rise())
     ep.run(frames(0.8), 189, wheels_zero=True)
     first = ep.first_rise()
-    self.assertEqual(ep.st.reason, "max_roll")
+    self.assertEqual(ep.s.reason, "max_roll")
     self.assertAlmostEqual((first + 1) * DT, es.SOFT_STOP_MAX_ROLL, delta=DT / 2)
-    self.assertLess(ep.st.still_t, es.SOFT_STOP_SETTLE + 0.3)
+    self.assertLess(ep.s.still_t, es.SOFT_STOP_SETTLE + 0.3)
     # and the settle reason still wins when it comes first (every replayed stop: at most 1.82 s)
     ep = Episode()
     ep.run(frames(1.2) - 1, 189, a_ego=-0.6)
     ep.run(frames(0.8), 189, wheels_zero=True)
-    self.assertEqual(ep.st.reason, "settle")
+    self.assertEqual(ep.s.reason, "settle")
 
   def test_entry_speed_bound(self):
     # above 1.2 m/s (measured entries reach 1.08) the stop is today's: no ceiling, never armed
@@ -313,14 +319,14 @@ class TestSoftStop(unittest.TestCase):
         out = ep.run(frames(2.0), 189, a_ego=-0.8, v_ego=0.5)   # later frames do not re-arm it
         self.assertEqual(ep.out[0], ENTRY)
         self.assertEqual(set(out), {189})
-        self.assertFalse(ep.st.armed)
-        self.assertEqual(ep.st.skip, "speed")
+        self.assertFalse(ep.s.armed)
+        self.assertEqual(ep.s.skip, "speed")
     ep = Episode(v_ego=es.SOFT_STOP_MAX_ENTRY_V)                # at the bound: armed
     self.assertEqual(set(ep.run(10, 189, v_ego=3.0)), {CAP})    # and a later speed does not disarm it
-    self.assertTrue(ep.st.armed)
-    self.assertEqual(ep.st.skip, "")
+    self.assertTrue(ep.s.armed)
+    self.assertEqual(ep.s.skip, "")
     ep = Episode(v_ego=2.0, wheels_zero=True)                   # at standstill it is not a speed skip
-    self.assertEqual(ep.st.skip, "")
+    self.assertEqual(ep.s.skip, "")
 
   def test_rising_is_monotone(self):
     ep = Episode()
@@ -351,7 +357,7 @@ class TestSoftStop(unittest.TestCase):
         self.assertGreaterEqual(o, min(cmd, entry))
         if i:
           self.assertGreaterEqual(ep.ceilings[i], ep.ceilings[i - 1])
-        if ep.st.armed and (i + 1) * DT > bound:
+        if ep.s.armed and (i + 1) * DT > bound:
           self.fail(f"soft phase still armed after {(i + 1) * DT:.2f} s")
 
   def test_the_cap_is_105_and_stays_inside_the_pumps_crawl_run(self):
@@ -403,7 +409,7 @@ class TestSoftStop(unittest.TestCase):
   def test_unknown_deceleration_counts_as_not_slowing(self):
     ep = Episode()
     ep.run(frames(0.8), 180, a_ego=float("nan"))
-    self.assertEqual(ep.st.reason, "weak")                 # falls back toward today's ramp, never a longer cap
+    self.assertEqual(ep.s.reason, "weak")                 # falls back toward today's ramp, never a longer cap
 
 
 def cs(v_raw=0.6, standstill=False, a_ego=-0.5, gas=False, brake=False, v_ego=None):
@@ -437,6 +443,12 @@ class Harness:
     self.out = [self.ss.update(cc() if c_c is None else c_c, c_s, cmd, self.tuner) for _ in range(n)]
     return self.out
 
+  @property
+  def state(self) -> es.SoftStopState:
+    """ss.state, for a test that expects a soft stop in progress (an assert, not an AttributeError, if none)."""
+    assert self.ss.state is not None, "no soft stop in progress"
+    return self.ss.state
+
 
 class TestElesysSoftStop(unittest.TestCase):
   def test_the_wheels_not_vego_start_the_settle_timer(self):
@@ -444,9 +456,9 @@ class TestElesysSoftStop(unittest.TestCase):
     h.run(frames(0.4), cs(v_raw=0.6))
     # vEgo has smoothed below 0.15 but XMISSION_SPEED still reads ~0.3: still rolling, still capped
     self.assertEqual(set(h.run(frames(0.6), cs(v_raw=0.3, v_ego=0.1, a_ego=-0.6))), {CAP})
-    self.assertFalse(h.ss.state.wheels_zero_seen)
+    self.assertFalse(h.state.wheels_zero_seen)
     self.assertEqual(set(h.run(frames(0.5), cs(v_raw=0.0, v_ego=0.0))), {CAP})   # still settling
-    self.assertTrue(h.ss.state.wheels_zero_seen)
+    self.assertTrue(h.state.wheels_zero_seen)
     self.assertGreater(max(h.run(frames(0.3), cs(v_raw=0.0, v_ego=0.0))), CAP)
 
   def test_the_entry_speed_is_vego(self):
@@ -499,7 +511,7 @@ class TestElesysSoftStop(unittest.TestCase):
       h.run(frames(1.0), cs(v_raw=0.0, a_ego=-0.3))           # the wheels at zero: the settle rise
       lines = [c.args[0] for c in info.call_args_list]
     self.assertEqual(len(lines), 1, lines)
-    firm = h.ss.state.firm_cb
+    firm = h.state.firm_cb
     self.assertGreater(firm, 0.0)
     self.assertTrue(lines[0].startswith("hondastop rise=settle "), lines[0])
     self.assertTrue(lines[0].endswith(f" firm={firm:.0f} v=0.80"), lines[0])

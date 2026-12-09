@@ -140,7 +140,7 @@ class TestBrake320Params(unittest.TestCase):
     self.assertEqual(panda_max_brake(CP), 255)
     self.assertIsNone(CarController(DBC[ELESYS_CAR], CP, CP_SP).brake320)
     with _quiet():
-      self.assertIsNone(CarInterface(CP, CP_SP).CS.brake320_fallback)
+      self.assertIsNone(CarInterface(CP, CP_SP).CS.brake320_fallback)  # ty: ignore[missing-attribute]
 
   def test_no_other_honda_carries_it(self):
     for car in CAR:
@@ -886,28 +886,35 @@ class TestBrake320Telemetry(unittest.TestCase):
     self.assertEqual(st, {"allowedCounts": 320, "ceilingCounts": 320, "vsaFallback": False, "vsaFallbackReason": "",
                           "vsaFallbackFrame": 0, "maxCountsLastSecond": 0, "sendsAbove255LastSecond": 0,
                           "maxCountsDrive": 0, "sendsAbove255Drive": 0})
+    fb, ceil = ci.CS.brake320_fallback, ci.CC.brake320  # ty: ignore[missing-attribute]
+
+    def status() -> dict:
+      s = brake320_status(ci)
+      assert s is not None
+      return s
+
     # push20: the switch's hold - 255, but no fallback
-    ci.CS.brake320_fallback.hold = "vsaOffSwitch"
-    ci.CC.brake320.update(ci.CS)
-    st = brake320_status(ci)
+    fb.hold = "vsaOffSwitch"
+    ceil.update(ci.CS)
+    st = status()
     self.assertEqual((st["ceilingCounts"], st["vsaFallback"], st["vsaFallbackReason"], st["vsaFallbackFrame"]),
                      (255, False, "", 0))
-    ci.CS.brake320_fallback.hold = ""
-    ci.CC.brake320.update(ci.CS)
-    self.assertEqual(brake320_status(ci)["ceilingCounts"], 320)
+    fb.hold = ""
+    ceil.update(ci.CS)
+    self.assertEqual(status()["ceilingCounts"], 320)
     # the hold ending under a request that earns more than 255: 255 until it no longer does (post_hold)
-    ci.CS.brake320_fallback.hold = "vsaOffSwitch"
-    ci.CC.brake320.update(ci.CS)
-    ci.CC.brake320.set_request(-4.0)
-    ci.CS.brake320_fallback.hold = ""
-    ci.CC.brake320.update(ci.CS)
-    st = brake320_status(ci)
-    self.assertEqual((st["ceilingCounts"], st["vsaFallback"], ci.CC.brake320.post_hold), (255, False, True))
-    ci.CC.brake320.set_request(-1.0)
-    ci.CC.brake320.update(ci.CS)
-    self.assertEqual((brake320_status(ci)["ceilingCounts"], ci.CC.brake320.post_hold), (320, False))
-    ci.CS.brake320_fallback.reason, ci.CS.brake320_fallback.latched_frame = "espDisabled", 812
-    st = brake320_status(ci)
+    fb.hold = "vsaOffSwitch"
+    ceil.update(ci.CS)
+    ceil.set_request(-4.0)
+    fb.hold = ""
+    ceil.update(ci.CS)
+    st = status()
+    self.assertEqual((st["ceilingCounts"], st["vsaFallback"], ceil.post_hold), (255, False, True))
+    ceil.set_request(-1.0)
+    ceil.update(ci.CS)
+    self.assertEqual((status()["ceilingCounts"], ceil.post_hold), (320, False))
+    fb.reason, fb.latched_frame = "espDisabled", 812
+    st = status()
     self.assertEqual((st["ceilingCounts"], st["vsaFallback"], st["vsaFallbackReason"], st["vsaFallbackFrame"]),
                      (255, True, "espDisabled", 812))
     # every other car, and stock ACC mode: nothing to report

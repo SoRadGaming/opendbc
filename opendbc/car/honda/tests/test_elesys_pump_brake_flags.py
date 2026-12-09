@@ -89,7 +89,7 @@ class TestPumpBrakeLawFlags(unittest.TestCase):
   def test_only_with_openpilot_longitudinal(self):
     CP, CP_SP = _params(hook=False)
     CP.openpilotLongitudinalControl = False
-    setup_interfaces(CarInterface, CP, CP_SP, [{PUMP: True, RETIRED_LAW: True}])
+    setup_interfaces(CarInterface, CP, CP_SP, [{PUMP: True, RETIRED_LAW: True}])  # ty: ignore[invalid-argument-type]
     self.assertEqual(CP_SP.flags & ALL, 0)
 
   def test_other_hondas_ignore_it(self):

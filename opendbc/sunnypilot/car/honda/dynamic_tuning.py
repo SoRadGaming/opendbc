@@ -175,7 +175,7 @@ SETTLE_FRAMES = 100
 #     old dwell:  0.0 s / 0.0 s / 0.0 s / 0.0 s
 #     ramp dwell: 0.0 s / 0.0 s / 3.3 s / 10.7 s   (and 71.5 s at the 0.85 floor)
 # so the brake channel additionally requires the steady-target dwell it has always
-# used, and its behaviour is bit-for-bit what shipped. Revisit only by lowering
+# used, and its behavior is bit-for-bit what shipped. Revisit only by lowering
 # BRAKE_KI at the same time, and only against replay.
 STEADY_SETTLE_FRAMES = 150
 # Drift from the START of the window, NOT frame-to-frame. Compared against the
@@ -819,7 +819,7 @@ class HondaDynamicTuner:
     # KNOWN ISSUE, deliberately not changed here: the 2-5 m/s fade band sits
     # entirely inside the PID state (stopping only begins below 0.8 m/s, stopping_tune.py),
     # so on a real stop approach this hands the whole grade term back to
-    # openpilot's longitudinal integrator at a rate it cannot follow -- modelled
+    # openpilot's longitudinal integrator at a rate it cannot follow -- modeled
     # shortfall 0.115 m/s^2 on a 4% downhill rising to 0.249 on a 10%. Toyota
     # avoids this by adding a HIGH-pass pitch (HighPassFilter, carcontroller.py
     # :250) so the term is transient by construction and never has to be handed
@@ -870,7 +870,7 @@ class HondaDynamicTuner:
   @staticmethod
   def _gear_name(CS):
     """Gear as a plain name, or None if it cannot be determined. Shared with the gas law
-    (elesys_gas.gear_name), which needs the same slot; an unrecognised value would read as
+    (elesys_gas.gear_name), which needs the same slot; an unrecognized value would read as
     "not drive" and freeze the brake learner forever, so it normalizes every shape."""
     return gear_name(CS)
 

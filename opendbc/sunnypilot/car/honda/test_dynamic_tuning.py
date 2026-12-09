@@ -71,7 +71,7 @@ class CS:
 
 
 class FakeParams:
-  """Stands in for openpilot Params, including the UnknownKeyName behaviour."""
+  """Stands in for openpilot Params, including the UnknownKeyName behavior."""
 
   def __init__(self, values=None, known=None):
     self.values = dict(values or {})
@@ -97,9 +97,9 @@ class FakeParams:
 
 def make_tuner(enabled=True, params=None):
   if params is not None:
-    dt._open_params = lambda: params
+    dt._open_params = lambda: params  # ty: ignore[invalid-assignment]
   else:
-    dt._open_params = lambda: None
+    dt._open_params = lambda: None  # ty: ignore[invalid-assignment]
   t = HondaDynamicTuner(CP=None, CP_SP=None)
   if params is None:
     t.enabled = enabled
@@ -136,7 +136,7 @@ def base(v=10.0, target=0.0, a=0.0):
 
 # --- 1. disabled is a strict no-op ------------------------------------------
 
-print("\n[1] toggle off -> stock behaviour")
+print("\n[1] toggle off -> stock behavior")
 t = make_tuner(enabled=False)
 cc, cs = base(12.0, 1.0)
 cc.orientationNED = [0.0, 0.30, 0.0]
@@ -482,7 +482,7 @@ check("persist is a no-op off the interval", len(t2._writer._queue.queue) == 0)
 # --- 11. standalone / no-openpilot ------------------------------------------
 
 print("\n[11] standalone import")
-dt._open_params = lambda: None
+dt._open_params = lambda: None  # ty: ignore[invalid-assignment]
 t = HondaDynamicTuner(CP=None, CP_SP=None)   # no helper override: the real default path
 check("constructs with no openpilot Params available", t is not None)
 check("defaults to disabled without params", t.enabled is False)

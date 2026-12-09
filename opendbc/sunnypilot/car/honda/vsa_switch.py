@@ -23,7 +23,7 @@ until ESP_DISABLED reads clear on CLEAR_FRAMES fresh frames in a row, when all o
     b4.1 or 0x1EA b6.2 (after the start-up window, which lights some of them), no carState.accFaulted (0x1B0
     BRAKE_ERROR, after the window), no carStateSP.vsaFault / vsaStoredFault, and no VSA fault monitor error - on this
     frame or at any time earlier in this drive.
-Anything else with ESP_DISABLED set is "unconfirmed" and reads False: push19's behaviour, its brake320 latch included.
+Anything else with ESP_DISABLED set is "unconfirmed" and reads False: push19's behavior, its brake320 latch included.
 A fault indication at any time drops a confirmed switch to unconfirmed, and no switch is confirmed again for the rest of
 the drive (this CarState's life, i.e. card's: the key cycle). b3.5 and b4.1 are in the guard although they also sit on
 together, with braking working, in an older lamp state (comma_logs 00-87): the cost of that is only a false negative.
@@ -227,7 +227,7 @@ class VsaSwitchMonitor:
     if why:
       self.state = UNCONFIRMED
       if settled:
-        self._log(f"{LOG_TAG}: ESP_DISABLED set, not the driver's switch: {'; '.join(why)} - push19 behaviour")
+        self._log(f"{LOG_TAG}: ESP_DISABLED set, not the driver's switch: {'; '.join(why)} - push19 behavior")
     else:
       self.state = SWITCH
       self._off_frame = self.frame

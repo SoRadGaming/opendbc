@@ -97,7 +97,7 @@ class Sim:
         edge_i = len(self.out)
       self.step()
     self.btn = 0
-    return edge_i
+    return edge_i  # ty: ignore[invalid-explicit-return]
 
 
 def edge_value(sim: Sim, i: int) -> bool:
@@ -321,9 +321,9 @@ class TestTheRule(unittest.TestCase):
     m = VsaSwitchMonitor()
     for args in [(None, None, None, None, None), ("x", {"ESP_DISABLED": "y"}, "z", {"VSA_TOGGLE": float("nan")}, {}),
                  (5, Bad(), 6, Bad(), Bad()), (7, {"ESP_DISABLED": math.inf}, 8, [], "dyn")]:
-      self.assertFalse(m.update(*args, settled=True, acc_faulted=False, vsa_fault=False, vsa_stored_fault=False))
+      self.assertFalse(m.update(*args, settled=True, acc_faulted=False, vsa_fault=False, vsa_stored_fault=False))  # ty: ignore[invalid-argument-type]
     m = VsaSwitchMonitor()
-    self.assertFalse(m.update(1, {}, 1, {}, {}, settled=Bad(), acc_faulted=False, vsa_fault=False, vsa_stored_fault=False))
+    self.assertFalse(m.update(1, {}, 1, {}, {}, settled=Bad(), acc_faulted=False, vsa_fault=False, vsa_stored_fault=False))  # ty: ignore[invalid-argument-type]
     self.assertTrue(m.error, "it raised inside")
     s = Sim().settle()
     s.m = m

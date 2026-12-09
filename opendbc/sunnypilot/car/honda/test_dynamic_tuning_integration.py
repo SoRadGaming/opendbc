@@ -81,7 +81,7 @@ def build(tuning=True, gas_law_v2=True):
   params = FakeParams()
   params.store["HondaDynamicTuningEnabled"] = tuning
   params.store[eg.GAS_LAW_PARAM] = gas_law_v2
-  dt._open_params = lambda: params
+  dt._open_params = lambda: params  # ty: ignore[invalid-assignment]
   # the gas law reads its param through its own lazy import; pin it, so the law under test
   # never depends on whatever Params the machine running this happens to have
   # (started and never stopped: this whole script is one drive)
@@ -806,7 +806,7 @@ def steer_step(i, torque, control_active, board=None, board_ok=True):
     msgs.append(packer10.make_can_msg("EPS_LIN_RAW", 0, {"STEER_TORQUE": board,
                                                          "CHECKSUM_OK": board_ok}))
   frames = [m if isinstance(m, tuple) else (m.address, bytes(m.dat), m.src) for m in msgs]
-  return CI10.update([((i + 1) * int(1e7), frames)])
+  return CI10.update([((i + 1) * int(1e7), frames)])  # ty: ignore[invalid-argument-type]
 
 
 _frame10 = [0]
@@ -1047,7 +1047,7 @@ for label, case in cases.items():
       cs = CS()
       cs.out.vEgo, cs.out.aEgo = 12.0, case.get("a_ego", 0.0)
       if "econ" in case:
-        cs.econ_on = case["econ"]
+        cs.econ_on = case["econ"]  # ty: ignore[missing-attribute]
       for i in range(120):
         if case.get("flip_gear"):
           cs.out.gearShifter = structs.CarState.GearShifter.sport if i % 2 else structs.CarState.GearShifter.drive
