@@ -1,3 +1,4 @@
+import functools
 import unittest
 
 import numpy as np
@@ -1205,6 +1206,7 @@ class TestElesysKeyOffSteerStatus(unittest.TestCase):
               packer.make_can_msg("ENGINE_DATA", 0, {"XMISSION_SPEED": kph}),
               packer.make_can_msg("GEARBOX_AUTO", 0, gear_values)]
       ret, _ = ci.update([((i + 1) * int(1e7), [_as_tuple(m) for m in msgs])])
+    assert ret is not None
     return ret.standstill, TestElesysGearDecode._name(ret.gearShifter), ret.steerFaultTemporary, ret.steerFaultPermanent
 
   def test_parked_driver_steering_is_not_a_fault(self):
@@ -1525,7 +1527,7 @@ class TestElesysReportedTorqueSeam(unittest.TestCase):
     frames = [] if gw is None else [_as_tuple(self.packer.make_can_msg("GW_ACTIVE", 0, gw))]
     _, cs_sp = self.CI.update([(self.i * int(1e7), frames)])
     acts, _ = self.CI.apply(_cc(torque), structs_CC_SP(), self.i * int(1e7))
-    return cs_sp.linbusGateway, acts.torque, self.CI.CC.last_torque
+    return cs_sp.linbusGateway, acts.torque, self.CI.CC.last_torque  # ty: ignore[missing-attribute]
 
   def _hold(self, gw, frames=40):
     out = None
@@ -1644,8 +1646,8 @@ class TestElesysTorqueScale(unittest.TestCase):
     from opendbc.car.honda.interface import CarInterface
     from opendbc.car.honda.values import CarControllerParams
     CP = CarInterface.get_non_essential_params(ELESYS_CAR)
-    self.assertEqual(list(CP.lateralParams.torqueBP), [0, 2560])
-    self.assertEqual(list(CP.lateralParams.torqueV), [0, 2560])
+    # 2026-12 sync: CarParams.lateralParams is gone upstream (cdf27c4b). STEER_MAX now comes from CarControllerParams, where
+    # this car, in no upstream list, takes the default 2560; TestElesysSteerMaxSync1207 pins the wire.
     params = CarControllerParams(CP)
     self.assertEqual(params.STEER_MAX, 2560)
     self.assertEqual(params.STEER_DELTA_UP, 3)
@@ -1688,6 +1690,296 @@ class TestElesysTorqueScale(unittest.TestCase):
     steps = [a - b for a, b in zip(release, release[1:], strict=False)][:BRAKE_RELEASE_FRAMES]
     self.assertTrue(all(abs(s - steer_max / BRAKE_RELEASE_FRAMES) <= 1 for s in steps), msg=f"{steps}")
     self.assertLessEqual(max(steps) * self.GW_LIN_AUTHORITY / steer_max, 8.1)
+
+
+# The 2026-12 sync (sunnypilot 4dcf9b00f / opendbc c9f9841e): the upstream API changes this car now runs on.
+
+def _push20_wire(limited_torque):
+  """push20's 0x0E4 STEER_TORQUE: CP.lateralParams.torqueBP/V [0, 2560] mirrored into the lookup, STEER_MAX 2560."""
+  bp = [-2560, 0, 2560]
+  return int(np.interp(-limited_torque * 2560, bp, bp))
+
+
+class TestElesysSteerMaxSync1207(unittest.TestCase):
+  """Upstream dropped CarParams.lateralParams and the torque lookup (cdf27c4b): STEER_MAX is a CarControllerParams
+  constant, the default 2560 for this car, and the wire a plain truncation. This car keeps push20's interp, so 0x0E4
+  stays bit-identical; every other Honda takes upstream's line. The modified-EPS lookup (EpsModCarController) never
+  applies here."""
+
+  # ramps to full scale both ways, partial targets and steps back to zero
+  REQUESTS = [1.0] * 40 + [-1.0] * 75 + [0.0] * 40 + [0.5] * 20 + [-0.37] * 30 + [0.2] * 10 + [0.0] * 10
+  # full scale both ways under the brake: the release ceiling 1 - k/20 walks through 1 - 16/20 = 0.19999999999999996,
+  # where interp gives -512 and truncation -511
+  BRAKE_REQUESTS = [1.0] * 70 + [-1.0] * 130
+  BRAKE = [False] * 40 + [True] * 25 + [False] * 80 + [True] * 25 + [False] * 30
+
+  def _wire(self, car, requests, brake=None):
+    cc_obj = _controller(car)
+    cs = _FakeCS()
+    out = []
+    for i, req in enumerate(requests):
+      cs.out.brakePressed = bool(brake[i]) if brake is not None else False
+      _, sends = cc_obj.update(_cc(req), structs_CC_SP(), cs, i * int(1e7))
+      d = next(d for a, d, _ in map(_as_tuple, sends) if a == 0xE4)
+      out.append((cc_obj.last_torque, int.from_bytes(d[0:2], "big", signed=True)))
+    return cc_obj, out
+
+  def test_wire_is_push20s_frame_by_frame(self):
+    out = self._wire(ELESYS_CAR, self.REQUESTS)[1] + self._wire(ELESYS_CAR, self.BRAKE_REQUESTS, self.BRAKE)[1]
+    self.assertEqual([w for _, w in out], [_push20_wire(t) for t, _ in out])
+    self.assertEqual(max(w for _, w in out), 2560)
+    self.assertEqual(min(w for _, w in out), -2560)
+    # the sequences tell the two lines apart: upstream's plain truncation differs on them
+    self.assertTrue(any(w != int(np.clip(-t, -1.0, 1.0) * 2560) for t, w in out))
+
+  def test_other_hondas_take_upstreams_line(self):
+    from opendbc.car.honda.values import CarControllerParams
+    # Nidec cars whose STEERING_CONTROL is 0x0E4 with this car's 16-bit STEER_TORQUE (the CR-V's is 0x194)
+    for car in (CAR.HONDA_CIVIC, CAR.HONDA_ODYSSEY):
+      cc_obj, out = self._wire(car, self.REQUESTS[:155])
+      self.assertGreater(max(abs(w) for _, w in out), 0, msg=str(car))
+      steer_max = CarControllerParams(cc_obj.CP).STEER_MAX
+      self.assertEqual([w for _, w in out], [int(np.clip(-t, -1.0, 1.0) * steer_max) for t, _ in out], msg=str(car))
+
+  def test_no_eps_mod_lookup(self):
+    # None as fingerprinted, and None with the modified-EPS flag forced on: no EPS_MOD_TORQUE_LOOKUP entry
+    from opendbc.car.honda.carcontroller import CarController
+    from opendbc.car.honda.values import CarControllerParams
+    from opendbc.sunnypilot.car.honda.eps_mod import get_eps_mod_torque_lookup
+    from opendbc.sunnypilot.car.honda.values_ext import HondaFlagsSP
+    cc_obj = _controller(ELESYS_CAR)
+    self.assertEqual(CarControllerParams(cc_obj.CP).STEER_MAX, 2560)
+    self.assertIsNone(cc_obj.eps_mod_lookup)
+    self.assertIsNone(get_eps_mod_torque_lookup(cc_obj.CP, cc_obj.CP_SP))
+    CP_SP = cc_obj.CP_SP
+    CP_SP.flags |= HondaFlagsSP.EPS_MODIFIED
+    self.assertIsNone(get_eps_mod_torque_lookup(cc_obj.CP, CP_SP))
+    self.assertIsNone(CarController(ELESYS_CAR.config.dbc_dict, cc_obj.CP, CP_SP).eps_mod_lookup)
+
+
+class TestElesysFlagsSync1207(unittest.TestCase):
+  """Upstream took HondaFlags 1024 for HAS_BSM (326d848a), the value the fork's ELESYS had; ELESYS moved to 8192.
+  Every flag class this car's code sets must keep one bit per name, and this car must not read as having BSM."""
+
+  @staticmethod
+  def _members(cls):
+    import enum
+    if issubclass(cls, enum.Enum):
+      return {name: int(m) for name, m in cls.__members__.items()}   # aliases included, so a reused value shows
+    return {k: v for k, v in vars(cls).items() if not k.startswith("_") and isinstance(v, int)}
+
+  def test_every_flag_is_its_own_bit(self):
+    from opendbc.car.honda.values import HondaFlags, HondaSafetyFlags
+    from opendbc.sunnypilot.car.honda.values_ext import HondaFlagsSP, HondaSafetyFlagsSP
+    for cls in (HondaFlags, HondaFlagsSP, HondaSafetyFlags, HondaSafetyFlagsSP):
+      members = self._members(cls)
+      self.assertGreater(len(members), 1, msg=cls.__name__)
+      for name, v in members.items():
+        self.assertTrue(v > 0 and v & (v - 1) == 0, msg=f"{cls.__name__}.{name} = {v} is not a single bit")
+      self.assertEqual(len(set(members.values())), len(members), msg=f"{cls.__name__} reuses a value: {members}")
+
+  def test_elesys_moved_off_has_bsm(self):
+    from opendbc.car.honda.values import HondaFlags
+    self.assertEqual(HondaFlags.ELESYS, 8192)
+    self.assertEqual(HondaFlags.HAS_BSM, 1024)
+    self.assertTrue(ELESYS_CAR.config.flags & HondaFlags.ELESYS)
+    for car in HONDA_ELESYS:
+      self.assertTrue(car.config.flags & HondaFlags.ELESYS, msg=str(car))
+      self.assertFalse(car.config.flags & HondaFlags.HAS_BSM, msg=str(car))
+
+  def test_this_car_has_no_bsm(self):
+    # also with the CR-V 5G's BSM frame on every bus: upstream detects it on that car only
+    from opendbc.car import gen_empty_fingerprint
+    from opendbc.car.honda.interface import CarInterface
+    from opendbc.car.honda.values import HondaFlags
+    from opendbc.sunnypilot.car.interfaces import has_bsm
+    for with_frame in (False, True):
+      fingerprint = gen_empty_fingerprint()
+      if with_frame:
+        for bus in fingerprint:
+          fingerprint[bus][0x12f8bfa7] = 8
+      CP = CarInterface.get_params(ELESYS_CAR, fingerprint, [], False, False, False)
+      CP_SP = CarInterface.get_params_sp(CP, ELESYS_CAR, fingerprint, [], False, False, False)
+      self.assertFalse(CP.flags & HondaFlags.HAS_BSM, msg=f"{with_frame=}")
+      self.assertFalse(has_bsm(CP, CP_SP), msg=f"{with_frame=}")
+
+
+# The part of sunnypilot's cereal/custom.capnp that CarControlSP is built from, field names and ordinals as there (the
+# fork's lateralControl @5 and speedLimitNowFlash @6 included), without its struct IDs so it can never collide with the
+# real schema in one process. Keep it in step with custom.capnp if a field the Honda code reads changes.
+_CAR_CONTROL_SP_CAPNP = """@0xc6f0a37d2b91e458;
+
+struct ModularAssistiveDrivingSystem {
+  state @0 :ModularAssistiveDrivingSystemState;
+  enabled @1 :Bool;
+  active @2 :Bool;
+  available @3 :Bool;
+  enum ModularAssistiveDrivingSystemState {
+    disabled @0;
+    paused @1;
+    enabled @2;
+    softDisabling @3;
+    overriding @4;
+  }
+}
+
+struct IntelligentCruiseButtonManagement {
+  state @0 :IntelligentCruiseButtonManagementState;
+  sendButton @1 :SendButtonState;
+  vTarget @2 :Float32;
+  enum IntelligentCruiseButtonManagementState {
+    inactive @0;
+    preActive @1;
+    increasing @2;
+    decreasing @3;
+    holding @4;
+  }
+  enum SendButtonState {
+    none @0;
+    increase @1;
+    decrease @2;
+  }
+}
+
+struct LeadData {
+  dRel @0 :Float32;
+  yRel @1 :Float32;
+  vRel @2 :Float32;
+  aRel @3 :Float32;
+  vLead @4 :Float32;
+  dPath @6 :Float32;
+  vLat @7 :Float32;
+  vLeadK @8 :Float32;
+  aLeadK @9 :Float32;
+  fcw @10 :Bool;
+  status @11 :Bool;
+  aLeadTau @12 :Float32;
+  modelProb @13 :Float32;
+  radar @14 :Bool;
+  radarTrackId @15 :Int32 = -1;
+  aLeadDEPRECATED @5 :Float32;
+}
+
+struct CarControlSP {
+  mads @0 :ModularAssistiveDrivingSystem;
+  params @1 :List(Param);
+  leadOne @2 :LeadData;
+  leadTwo @3 :LeadData;
+  intelligentCruiseButtonManagement @4 :IntelligentCruiseButtonManagement;
+  lateralControl @5 :LateralControl;
+  speedLimitNowFlash @6 :Float32;
+  struct LateralControl {
+    integrator @0 :Float32;
+    saturated @1 :Bool;
+    integratorFrozen @2 :Bool;
+    steerSaturated @3 :Bool;
+  }
+  struct Param {
+    key @0 :Text;
+    type @2 :ParamType;
+    value @3 :Data;
+    valueDEPRECATED @1 :Text;
+  }
+  enum ParamType {
+    string @0;
+    bool @1;
+    int @2;
+    float @3;
+    time @4;
+    json @5;
+    bytes @6;
+  }
+}
+"""
+
+
+@functools.cache
+def _car_control_sp_schema():
+  import os
+  import tempfile
+  import capnp
+  with tempfile.TemporaryDirectory() as d:
+    path = os.path.join(d, "car_control_sp.capnp")
+    with open(path, "w") as f:
+      f.write(_CAR_CONTROL_SP_CAPNP)
+    return capnp.load(path)
+
+
+class TestElesysCarControlSPReader(unittest.TestCase):
+  """sunnypilot #2146: card hands CI.apply the capnp READER of carControlSP, where convert_carControlSP() used to
+  build the dataclass. A reader refuses writes, answers schema defaults and gives enums as capnp enums; the
+  controller must send the same frames from either shape (MADS, SP_HUD_STATUS, the 'now' flash, ICBM)."""
+
+  N = 600
+
+  @staticmethod
+  def _state(i):
+    f32 = lambda x: float(np.float32(x))  # noqa: E731 - both shapes then carry the same value
+    return dict(mads_enabled=(i // 40) % 2 == 0, mads_available=(i // 90) % 2 == 0,
+                integrator=f32(0.8 * np.cos(i / 29.0)), steer_saturated=(i // 33) % 2 == 1,
+                integrator_frozen=(i // 21) % 3 == 0, flash=27.75 if (i // 120) % 2 else 0.0,
+                button=("none", "increase", "decrease")[(i // 100) % 3])
+
+  @staticmethod
+  def _dataclass(s):
+    from opendbc.car import structs
+    c = structs.CarControlSP()
+    c.mads.enabled, c.mads.available = s["mads_enabled"], s["mads_available"]
+    c.lateralControl.integrator = s["integrator"]
+    c.lateralControl.steerSaturated = s["steer_saturated"]
+    c.lateralControl.integratorFrozen = s["integrator_frozen"]
+    c.speedLimitNowFlash = s["flash"]
+    c.intelligentCruiseButtonManagement.sendButton = getattr(structs.IntelligentCruiseButtonManagement.SendButtonState,
+                                                             s["button"])
+    return c
+
+  @staticmethod
+  def _reader(s):
+    m = _car_control_sp_schema().CarControlSP.new_message()
+    m.mads.enabled, m.mads.available = s["mads_enabled"], s["mads_available"]
+    m.lateralControl.integrator = s["integrator"]
+    m.lateralControl.steerSaturated = s["steer_saturated"]
+    m.lateralControl.integratorFrozen = s["integrator_frozen"]
+    m.speedLimitNowFlash = s["flash"]
+    m.intelligentCruiseButtonManagement.sendButton = s["button"]
+    return m.as_reader()
+
+  @staticmethod
+  def _car_control(i):
+    from opendbc.car import structs
+    cc = structs.CarControl.new_message()
+    cc.enabled = True
+    cc.latActive = (i // 50) % 3 != 0
+    cc.longActive = (i // 70) % 2 == 0
+    cc.actuators.torque = float(np.sin(i / 37.0))
+    cc.actuators.accel = float(-2.0 * np.sin(i / 53.0))
+    cc.actuators.longControlState = 'pid' if i % 300 < 250 else 'stopping'
+    cc.hudControl.speedVisible = True
+    cc.hudControl.setSpeed = 25.0
+    cc.hudControl.leadVisible = i % 2 == 0
+    cc.hudControl.lanesVisible = True
+    return cc.as_reader()
+
+  def _run(self, car, shape, button=None):
+    ctl = _controller(car)
+    cs = _FakeCS()
+    out = []
+    for i in range(self.N):
+      s = self._state(i)
+      if button is not None:
+        s["button"] = button
+      a, sends = ctl.update(self._car_control(i), shape(s), cs, i * int(1e7))
+      out.append((a.torque, a.torqueOutputCan, a.accel, a.gas, a.brake, sorted(map(_as_tuple, sends))))
+    return out
+
+  def test_reader_and_dataclass_send_the_same(self):
+    for car in (ELESYS_CAR, NIDEC_CAR, CAR.HONDA_CIVIC):
+      with self.subTest(car=str(car)):
+        self.assertEqual(self._run(car, self._reader), self._run(car, self._dataclass))
+
+  def test_the_button_path_ran(self):
+    # ICBM looks the capnp enum up in a dict keyed by the dataclass enum: it must find it, and the press must show
+    self.assertNotEqual(self._run(ELESYS_CAR, self._reader, "increase"), self._run(ELESYS_CAR, self._reader, "none"))
 
 
 def _elesys_long_controller(tuner, brake320=True):
@@ -2183,7 +2475,7 @@ def _now_params(car=ELESYS_CAR, stock_acc=False, pedal=True):
     fp[0][0x201] = 6
   CP = CarInterface.get_params(car, fp, [], False, False, False)
   CP_SP = CarInterface.get_params_sp(CP, car, fp, [], False, False, False)
-  setup_interfaces(CarInterface, CP, CP_SP, [{"HondaElesysStockAcc": stock_acc}])
+  setup_interfaces(CarInterface, CP, CP_SP, [{"HondaElesysStockAcc": stock_acc}])  # ty: ignore[invalid-argument-type]
   return CP, CP_SP
 
 
@@ -2226,7 +2518,7 @@ def _now_run(CP, CP_SP, frames, set_speed, flash, visible=lambda i: True, factor
     cc.hudControl.setSpeed = set_speed(i) * factor
     cc_sp = structs.CarControlSP()
     cc_sp.speedLimitNowFlash = flash(i) * factor
-    _, sends = CI.CC.update(cc.as_reader(), cc_sp, cs, i * int(1e7))
+    _, sends = CI.CC.update(cc.as_reader(), cc_sp, cs, i * int(1e7))  # ty: ignore[invalid-argument-type]
     out.append([_as_tuple(m) for m in sends])
   return out
 

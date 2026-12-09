@@ -198,7 +198,7 @@ class TestGasLawV2(unittest.TestCase):
     for v in odd + (10.0,):
       for x in odd + (0.2,):
         for w in odd + (0.04,):
-          p = eg.elesys_pedal_v2(v, x, x, w)
+          p = eg.elesys_pedal_v2(v, x, x, w)  # ty: ignore[invalid-argument-type]
           self.assertTrue(isinstance(p, float) and math.isfinite(p) and 0.0 <= p <= 1.0,
                           msg=f"v={v!r} x={x!r} wb={w!r} -> {p!r}")
 
@@ -433,7 +433,8 @@ class TestGasInterceptorController(unittest.TestCase):
         g, b = split(net)
         w = wb(float(v))
         for t in (None, tuner):
-          ctrl.update(SimpleNamespace(longActive=True), SimpleNamespace(out=SimpleNamespace(vEgo=float(v))), g, b, w, packer, i, t)
+          ctrl.update_gas_interceptor(SimpleNamespace(longActive=True), SimpleNamespace(out=SimpleNamespace(vEgo=float(v))), g, b, w,
+                                      packer, i, t)
           upstream = float(np.clip(np.interp(float(v), [0., 10.], [0.4, 1.0]) * (g - b + w * 3 / 4), 0., 1.))
           self.assertEqual(ctrl.gas, upstream, msg=f"v={v} net={net} tuner={t is not None}")
     self.assertTrue(tuner.seen and all(law == "nidec" for _, law in tuner.seen))
@@ -443,7 +444,8 @@ class TestGasInterceptorController(unittest.TestCase):
     self.assertEqual(ctrl.elesys_gas.law, "v2")
     tuner = self.Tuner()
     g, b = split(1.0)
-    ctrl.update(SimpleNamespace(longActive=True), SimpleNamespace(out=SimpleNamespace(vEgo=20.0)), g, b, wb(20.0), packer, 0, tuner)
+    ctrl.update_gas_interceptor(SimpleNamespace(longActive=True), SimpleNamespace(out=SimpleNamespace(vEgo=20.0)), g, b, wb(20.0),
+                                packer, 0, tuner)
     self.assertEqual(ctrl.gas, v2(20.0, 1.0))
     self.assertEqual(tuner.seen[-1], (ctrl.gas, "v2"))
 

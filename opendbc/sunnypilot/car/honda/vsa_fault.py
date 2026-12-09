@@ -60,7 +60,7 @@ the first logged frame. On the car card starts about 2.1 s after key-on and the 
 VSA's latest frame, so vsaStoredFault rises 0.5 s after card's first frame, about 2.6 s after key-on;
 engagement is not refused before that (cruise needs 19 mph anyway).
 
-NEVER RAISES. CarStateExt.update() calls this every frame from CarState.update(); an exception
+NEVER RAISES. CarStateExt.update_ext() calls this every frame from CarState.update(); an exception
 there stops card, and with card stops openpilot's 0x1FA - the VSA sets BRAKE_ERROR about a
 second later. Anything unexpected reads as no fault.
 """

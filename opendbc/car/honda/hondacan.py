@@ -352,11 +352,14 @@ def create_sp_hud_status(packer, bus, CC, CC_SP, hud_control, alert_steer_requir
   the flashed image. The board also drops the frame on a bad Honda checksum or on a COUNTER
   that has stopped moving, so neither may be hand-filled here.
 
-  CC_SP.lateralControl is a DATACLASS, not a dict: convert_carControlSP() in
-  selfdrive/car/helpers.py rebuilds every nested struct by hand. It did not rebuild
-  lateralControl when that was added, so this function raised AttributeError on every control
-  step and took card down with it (routes 000000b5-b8). Attribute access below is correct
-  BECAUSE of that rebuild; test_car_control_sp_seam.py guards the seam.
+  CC_SP comes in two shapes, and only plain attribute reads work on both: on the device it is
+  the capnp READER of carControlSP, which card hands to CI.apply as it is since sunnypilot
+  #2146 (convert_carControlSP() is gone), and in opendbc's tests the structs.CarControlSP
+  dataclass. A reader refuses writes and answers schema defaults, so nothing here may write
+  to CC_SP or lean on a dataclass-only default. The old hand-built conversion once missed
+  lateralControl and took card down on every control step (routes 000000b5-b8); with the
+  reader there is no conversion left to miss. test_elesys.py TestElesysCarControlSPReader runs
+  the controller on both shapes.
   """
   # 3 critical, 2 warning, 1 info, 0 none. A severity hint only -- which alert it is lives
   # in the flag bits, so a receiver never has to infer one from the other.
@@ -401,7 +404,7 @@ def create_sp_hud_status(packer, bus, CC, CC_SP, hud_control, alert_steer_requir
     # openpilot itself never would: routes 115/120/121, 195 saturated frames, every one within 2 s of a nudge
     # and none over 1.0 m/s^2 - 120@486.24 and 121@330.31 lit RDM_HUD with a held chime.
     'OP_SATURATED': CC_SP.lateralControl.steerSaturated,
-    # the acknowledgement: 1 while the gateway hold on the integrator is active. If the
+    # the acknowledgment: 1 while the gateway hold on the integrator is active. If the
     # board sees this low while it is not engaged, sunnypilot is not running the protocol.
     'INTEGRATOR_FROZEN': CC_SP.lateralControl.integratorFrozen,
     # v3, bytes 5-6: the control request of SP-PROTOCOL-V3 section 1.2. Advisory -- 0x0E4

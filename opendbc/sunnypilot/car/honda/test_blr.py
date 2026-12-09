@@ -358,7 +358,7 @@ class TestBlrNeverFeedsBraking(unittest.TestCase):
         if isinstance(t, ast.Attribute):
           root = ast.unparse(t)
           assert root.startswith(("blr.", "ret_sp.brakeLampRelay", "self._blr_")), f"_update_blr assigns {root}"
-    # called with exactly that, and only from CarStateExt.update()
+    # called with exactly that, and only from CarStateExt.update_ext()
     assert src.count("self._update_blr(") == 1 and "self._update_blr(ret_sp, cp)" in src
     # brakeLampRelay is touched nowhere else in the file
     outside = src.replace(ast.get_source_segment(src, fn) or "", "")
