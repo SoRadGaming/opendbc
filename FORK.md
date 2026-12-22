@@ -16,18 +16,19 @@ The full merge guide and the per-area documents live in the sunnypilot repo, und
 | `GATEWAY-UPDATE.md` | area A: updating the board's firmware from the comma over CAN |
 | `LKAS-GATEWAY-PROTOCOL.md` | area B: openpilot steering the EPS through the board |
 | `CAR-HONDA-ACCORD-9G-AU.md` | area C: the car |
-| `UPSTREAM-2026-09.md` | the 2026-09 upstream sync: what arrived, and what it does on this car |
+| `UPSTREAM-2026-12.md` | the last sync, openpilot 1.0: what arrived, what it does on this car, the decisions, the first drive, going back |
+| `UPSTREAM-2026-09.md` | the 2026-09 upstream sync |
 
-## Where it stands (2026-12-10, after the upstream sync)
+## Where it stands (2026-12-23, after the openpilot 1.0 sync)
 
 | | |
 |---|---|
-| upstream | `sunnypilot/opendbc` `master` at `c9f9841e` (2026-12-05), the opendbc that sunnypilot `4dcf9b00f` pins; the commands below fetch it to `refs/upstream/master` |
-| fork point | **`c9f9841e`**, merged on 2026-12-10 into push20's `34841713` (branch `sync1207-merge`). The previous fork point was `f95f996f` (2026-09-27), and `b9712d20` (2026-06-08) before that. |
-| fork HEAD | the merge of `c9f9841e` and its follow-up commits on `sync1207-merge`. That becomes `sp-master` and sunnypilot's pinned pointer when the sync lands. |
-| upstream commits not in the fork | 0 on 2026-12-10 (the merge brought 283) |
-| fork commits since the fork point | 121 at push20's `34841713` (109 excluding merges), plus the 2026-12 merge and its follow-ups. A merge keeps history, so this counts every fork commit since `b9712d20`; use the diff to see what the fork carries. |
-| files changed | 61 against `c9f9841e`, this file and `.codespellignore` included (31 plus this file after the 2026-09 sync) |
+| upstream | `sunnypilot/opendbc` `master` at `4cae2ae0`, the opendbc that sunnypilot `fa0c401a4` (openpilot 1.0) pins; the commands below fetch it to `refs/upstream/master` |
+| fork point | **`4cae2ae0`**, merged in two steps into push20's `34841713` (branch `sync1207-merge`): `c9f9841e` (`d356eeab`), then the seven commits after it (`fd551e97`). The fork point before the sync was `f95f996f` (2026-09-27), and `b9712d20` (2026-06-08) before that. |
+| fork HEAD | `fd551e97` and this file's commit on `sync1207-merge`. After the owner's port (below) that becomes `sp-master` and sunnypilot's pinned pointer when the sync lands. |
+| upstream commits not in the fork | 0 on 2026-12-23 (the sync brought 290) |
+| fork commits since the fork point | 126 at `fd551e97` (112 excluding merges). A merge keeps history, so this counts every fork commit since `b9712d20`; use the diff to see what the fork carries. |
+| files changed | 61 against `4cae2ae0`, this file and `.codespellignore` included (31 plus this file after the 2026-09 sync) |
 
 **Branches.** This fork's GitHub default branch is `master` (`fe144714`), not `sp-master`. The submodule clone in the
 Windows checkout (`S:/OP/sp-live/opendbc_repo`) fetches only `master`
@@ -38,10 +39,10 @@ fetches every branch. Check the remote with `git ls-remote origin sp-master` and
 
 ```bash
 git fetch --no-tags https://github.com/sunnypilot/opendbc.git +master:refs/upstream/master
-git merge-base HEAD refs/upstream/master                            # c9f9841e until upstream moves on
-git rev-list --count refs/upstream/master..HEAD                     # 121 at push20's 34841713, plus the 2026-12 merge and its follow-ups
-git rev-list --count HEAD..refs/upstream/master                     # 0 on 2026-12-10: the next merge's size
-git diff --name-status refs/upstream/master HEAD                    # 61 files on 2026-12-10, this one included
+git merge-base HEAD refs/upstream/master                            # 4cae2ae0 until upstream moves on
+git rev-list --count refs/upstream/master..HEAD                     # 126 at fd551e97
+git rev-list --count HEAD..refs/upstream/master                     # 0 on 2026-12-23: the next merge's size
+git diff --name-status refs/upstream/master HEAD                    # 61 files on 2026-12-23, this one included
 MB=$(git merge-base HEAD refs/upstream/master)
 git rev-list --count $MB..refs/upstream/master -- <file>            # conflict risk of one file
 git grep -n -E "FORK(\(|:)" -- opendbc | wc -l                      # 233 after the 2026-12 sync (230 at push20; 107 on 2026-10-05, 31 after the 2026-09 sync)
@@ -193,7 +194,7 @@ the 2026-09 merge.
   continues the same object (`elesys_same_object()`: 92% of held flags are another object), and `deprecated.measured`
   is `not COASTING`. The Nidec branch is upstream's. `test_elesys_radar.py` pins each of these on logged frames.
 * `opendbc/car/car_helpers.py` (0): the `skip_fw_query` argument on `fingerprint()` and `get_car()`.
-* `opendbc/car/tests/routes.py` (0): test route `15646e8515eda1a7/00000019--dd0700eac9`.
+* `opendbc/car/tests/routes.py` (0): test route `00000019--dd0700eac9`.
 * `opendbc/car/torque_data/override.toml` (0): the car's own torqued prior, `"HONDA_ACCORD_9G_AU" = [1.25, 1.25, 0.18]`
   (2026-10; 1.1 until 2026-10-03). Torque 1.0 = 2560 on `0x0E4` = 160 serial counts at board authority 160; **any
   change of the board's authority or full scale must change this prior too**, because the prior is torqued's cache key.
@@ -402,6 +403,11 @@ changes the fork's code was moved onto:
   `TestElesysCarControlSPReader` runs `CarController` on a reader (a copy of `custom.capnp`'s `CarControlSP`, the fork's
   `lateralControl` and `speedLimitNowFlash` included) and on the dataclass, and requires identical frames.
 
+**The second step, to openpilot 1.0** (`4cae2ae0`, seven Hyundai, Kia and Toyota commits) had no conflict and touched nothing of
+Honda's. Three safety changes of the first step are worth knowing, all found by running both safeties on the same random
+frames: openpilot's `0x1FA` is refused if it carries AEB bits (#3744; the fork sends 0 and must keep doing so); the pedal's
+`0x201` rolling counter is no longer checked (#3964); a message rejected for a second ends lateral control too.
+
 Next time: the same five files are where upstream's Honda work lands. Re-run the conflict-risk command first. The
 complete steps, checks and on-car verification are in the sunnypilot `docs/fork/README.md`.
 
@@ -421,7 +427,7 @@ python -m unittest opendbc.sunnypilot.car.honda.test_shadow_learn               
 python -m unittest opendbc.sunnypilot.car.honda.test_vsa_fault                             # 33 tests: the VSA's own fault
 python -m unittest opendbc.sunnypilot.car.honda.test_vsa_switch                            # 24 tests: the driver's VSA OFF switch (push20)
 python -m unittest opendbc.sunnypilot.car.honda.test_blr                                   # 15 tests: the brake-lamp board's telemetry
-python -m unittest opendbc.safety.tests.test_honda                                          # builds libsafety; on 2026-12-10 it does not build until the owner's port lands (below)
+python -m unittest opendbc.safety.tests.test_honda                                          # builds libsafety; it does not build until the owner's port lands (below)
 python -m unittest opendbc.car.tests.test_car_interfaces -k HONDA_ACCORD_9G_AU
 python -m unittest discover -s opendbc/sunnypilot/car -t .                                  # 218 tests (2026-12-10), including the integration script
 python opendbc/sunnypilot/car/honda/test_dynamic_tuning.py
@@ -431,11 +437,12 @@ python -m unittest discover                                                     
 ```
 
 **After the 2026-12 sync.** The owner's own brake-switch mirror lines (section E) went through the merge byte-identical
-and are ported to upstream's API by the owner. Until that lands libsafety does not compile (`safety/modes/honda.h`), so
+and are ported to upstream's API by the owner. What is left is `safety/modes/honda.h` lines 443, 474 and 502: the variable is
+`safety_setup.honda_elesys_scm_standdown` since `c9f9841e`. Until that lands libsafety does not compile (`safety/modes/honda.h`), so
 every safety test, `test_elesys.py` `TestElesysNowFlash.test_panda_allows_every_flashed_frame`, `test_elesys_brake320.py`
 `TestCarSideNeverExceedsPanda`, MISRA and the coverage gate stop at the build; nothing else fails. In a throwaway copy
-without those lines everything passes: `discover` 14119 run, OK (skipped=1484); the safety suite 12777 run, OK
-(skipped=1131), 100 % line and branch coverage; MISRA, cpplint and codespell clean.
+without those lines everything passes: `discover` 14234 run, OK (skipped=1494); the safety suite 12888 run, OK,
+100 % line and branch coverage (both at `fd551e97`); MISRA, cpplint and codespell clean.
 
 **No known failure after the 2026-09 sync.** The section [10] check that failed before it ("v3: enabled, lateral available,
 not asking -> READY and LAT_READY") predated `43a98b9d`, which made `LAT_READY` follow `CC_SP.mads.enabled`. The test
