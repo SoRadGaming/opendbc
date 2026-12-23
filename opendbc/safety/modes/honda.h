@@ -440,7 +440,7 @@ static safety_config honda_nidec_init(uint16_t param) {
   safety_setup.honda_nidec_max_brake = (GET_FLAG(param, HONDA_PARAM_ELESYS_BRAKE_320) && safety_setup.honda_elesys_scm_standdown) ? 320 : 255;
   // FORK(BRAKE-SWITCH-MIRROR): the bit AND the stand-down, like brake320. openpilot may send 0x17C on bus 2 (the TX
   // lists below) and the car's own is blocked to it (honda_nidec_fwd_hook), so the radar hears one 0x17C stream
-  honda_elesys_brake_switch_mirror = GET_FLAG(param, HONDA_PARAM_ELESYS_BRAKE_SWITCH_MIRROR) && honda_elesys_scm_standdown;
+  safety_setup.honda_elesys_brake_switch_mirror = GET_FLAG(param, HONDA_PARAM_ELESYS_BRAKE_SWITCH_MIRROR) && honda_elesys_scm_standdown;
 
   safety_setup.honda_nidec_hybrid = GET_FLAG(safety_setup.current_safety_param_sp, HONDA_PARAM_SP_NIDEC_HYBRID);
   safety_setup.enable_gas_interceptor = GET_FLAG(safety_setup.current_safety_param_sp, HONDA_PARAM_GAS_INTERCEPTOR);
@@ -471,7 +471,7 @@ static safety_config honda_nidec_init(uint16_t param) {
 
   if (honda_elesys_brake_switch_mirror) {
     SET_TX_MSGS(HONDA_N_ELESYS_STANDDOWN_MIRROR_TX_MSGS, ret);
-  } else if (honda_elesys_scm_standdown) {
+  } else if (safety_setup.honda_elesys_scm_standdown) {
     SET_TX_MSGS(HONDA_N_ELESYS_STANDDOWN_TX_MSGS, ret);
   } else {
     SET_TX_MSGS(HONDA_N_TX_MSGS, ret);
@@ -499,7 +499,7 @@ static safety_config honda_nidec_init(uint16_t param) {
     // HONDA_ACCORD_9G_AU: don't clobber the stand-down TX list when the pedal is also present
     if (honda_elesys_brake_switch_mirror) {
       SET_TX_MSGS(HONDA_N_ELESYS_STANDDOWN_MIRROR_INTERCEPTOR_TX_MSGS, ret);
-    } else if (honda_elesys_scm_standdown) {
+    } else if (safety_setup.honda_elesys_scm_standdown) {
       SET_TX_MSGS(HONDA_N_ELESYS_STANDDOWN_INTERCEPTOR_TX_MSGS, ret);
     } else {
       SET_TX_MSGS(HONDA_N_INTERCEPTOR_TX_MSGS, ret);
