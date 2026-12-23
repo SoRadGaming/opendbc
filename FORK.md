@@ -436,13 +436,13 @@ python -m unittest discover                                                     
 ./test.sh                                                                                   # uv lock check, then ruff, ty, codespell, cpplint, MISRA, unittest-parallel
 ```
 
-**After the 2026-12 sync.** The owner's own brake-switch mirror lines (section E) went through the merge byte-identical
-and are ported to upstream's API by the owner. What is left is `safety/modes/honda.h` lines 443, 474 and 502: the variable is
-`safety_setup.honda_elesys_scm_standdown` since `c9f9841e`. Until that lands libsafety does not compile (`safety/modes/honda.h`), so
-every safety test, `test_elesys.py` `TestElesysNowFlash.test_panda_allows_every_flashed_frame`, `test_elesys_brake320.py`
-`TestCarSideNeverExceedsPanda`, MISRA and the coverage gate stop at the build; nothing else fails. In a throwaway copy
-without those lines everything passes: `discover` 14234 run, OK (skipped=1494); the safety suite 12888 run, OK,
-100 % line and branch coverage (both at `fd551e97`); MISRA, cpplint and codespell clean.
+**After the 2026-12 sync.** The owner's own brake-switch mirror lines (section E) went through the merge byte-identical;
+the owner ported them to upstream's API on 2026-12-23 (`ec61e56e`: `safety/modes/honda.h` lines 443, 474 and 502, the
+variable is `safety_setup.honda_elesys_scm_standdown` since `c9f9841e`). On that commit libsafety and the panda firmware
+build, 14222 tests run with no failure (skipped=1494) and MISRA is clean. Not in that count are the 288 tests of the
+owner's own lines, which are the owner's to run, and so is `safety/tests/test.sh` as a whole, because its coverage gate
+needs them. In a throwaway copy without those lines, at `fd551e97`: `discover` 14234 run, OK; the safety suite 12888
+run, OK, 100 % line and branch coverage; cpplint and codespell clean.
 
 **No known failure after the 2026-09 sync.** The section [10] check that failed before it ("v3: enabled, lateral available,
 not asking -> READY and LAT_READY") predated `43a98b9d`, which made `LAT_READY` follow `CC_SP.mads.enabled`. The test
